@@ -491,7 +491,7 @@
     });
   }
   /* 画面とGASのバージョンが合っていないときに一度だけ知らせる */
-  const MIN_SERVER = '1.9.0';
+  const MIN_SERVER = '1.9.1';
   let versionWarned = false;
   function cmpVer(a, b) {
     const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);

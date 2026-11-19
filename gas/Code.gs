@@ -1,6 +1,6 @@
 /**
  * おもいで付箋ボード (omoide-fusen) — Google Apps Script バックエンド
- * Version 1.9.0
+ * Version 1.9.1
  *
  * ── スクリプトプロパティ ──────────────────────────────
  *   GEMINI_API_KEY          (必須) Google AI Studio の API キー
@@ -26,7 +26,7 @@
  *   ※ コードを変更したら「デプロイを管理 > 編集 > 新バージョン」で再デプロイ
  */
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.9.1';
 
 const DEF = {
   users:    { name: 'Users',    cols: ['email', 'nickname', 'passwordHash', 'salt', 'isFirstLogin', 'failCount', 'lockedUntil', 'folderId', 'homeFolderId', 'createdAt', 'lastLoginAt'] },
@@ -861,7 +861,7 @@ function markDuplicates_(req, u) {
       let cover = t.coverFileId;
       if (dupOf[cover] !== undefined) cover = dupOf[cover];
       if (next.indexOf(cover) < 0) cover = next[0] || '';
-      const obj = { photoIds: JSON.stringify(next), coverFileId: cover, narration: '', updatedAt: now_() };
+      const obj = { photoIds: JSON.stringify(next), coverFileId: cover, updatedAt: now_() };
       tu.push({ row: t._row, obj });
       themes.push(themePub_(Object.assign({}, t, obj)));
     });
@@ -1381,7 +1381,6 @@ function themeFields_(f, own) {
   if (f.y !== undefined) o.y = Math.round(Number(f.y) || 0);
   if (f.photoIds !== undefined) {
     o.photoIds = JSON.stringify(unique_((f.photoIds || []).map(String).filter(id => own[id])));
-    o.narration = '';
   }
   if (f.excludedIds !== undefined) o.excludedIds = JSON.stringify(unique_((f.excludedIds || []).map(String).filter(id => own[id])));
   if (f.coverFileId !== undefined) o.coverFileId = own[f.coverFileId] ? String(f.coverFileId) : '';
@@ -1434,7 +1433,7 @@ function assignPhotos_(req, u) {
     const patch = {
       photoIds: JSON.stringify(photos), excludedIds: JSON.stringify(excl),
       coverFileId: photos.indexOf(r.coverFileId) >= 0 ? r.coverFileId : (photos[0] || ''),
-      narration: '', updatedAt: now_(),
+      updatedAt: now_(),
     };
     patch_(DEF.themes, r._row, patch);
     return themePub_(Object.assign({}, r, patch));
@@ -1446,7 +1445,7 @@ function refreshTheme_(req, u) {
   const r0 = findTheme_(u, req.themeId);
   const excl = parseArr_(r0.excludedIds);
   const m = matchTheme_(u, r0.title, req.mode, excl);
-  const patch = { photoIds: JSON.stringify(m.photoIds), coverFileId: m.photoIds.indexOf(r0.coverFileId) >= 0 ? r0.coverFileId : m.cover, narration: '', updatedAt: now_() };
+  const patch = { photoIds: JSON.stringify(m.photoIds), coverFileId: m.photoIds.indexOf(r0.coverFileId) >= 0 ? r0.coverFileId : m.cover, updatedAt: now_() };
   const theme = withLock_(() => {
     const r = findTheme_(u, req.themeId);
     patch_(DEF.themes, r._row, patch);
@@ -1577,43 +1576,117 @@ function suggestThemes_(req, u) {
 /* ================================================================
  * ナレーション / TTS
  * ================================================================ */
+/**
+ * 走馬灯のナレーション（v1.9.1: force 対応）
+ *   force: true … 全部作り直す（付箋メニューの「ナレーションを作り直す」）
+ *   force なし  … 保存済みの文章はそのまま使い、足りない分（追加した写真・冒頭・結び）だけAIで書き足す
+ *                 足りていればAIを呼ばずに保存済みを返す
+ */
 function generateNarration_(req, u) {
   const t = findTheme_(u, req.themeId);
   const ids = parseArr_(t.photoIds);
   const map = {};
   rows_(DEF.photos).filter(r => r.email === u.email && r.status !== 'dup').forEach(r => { map[r.fileId] = r; });
-  const photos = sampleEven_(
-    ids.map(id => map[id]).filter(Boolean).sort((a, b) => String(a.takenAt).localeCompare(String(b.takenAt))),
-    MAX_NARRATION_PHOTOS);
-  if (!photos.length) throw err_('このテーマには写真がありません。');
+  const byTime = (a, b) => String(a.takenAt).localeCompare(String(b.takenAt));
+  const all = ids.map(id => map[id]).filter(Boolean).sort(byTime);
+  if (!all.length) throw err_('このテーマには写真がありません。');
+  const target = Math.min(MAX_NARRATION_PHOTOS, all.length);
+
+  // 保存済みのうち、いまもテーマにあって文章が空でないものだけ残す
+  const force = req.force === true || req.force === 'true';
+  const old = force ? null : parseObj_(t.narration);
+  const kept = {};
+  if (old && Array.isArray(old.lines)) {
+    old.lines.forEach(l => {
+      const txt = l && String(l.text || '').trim();
+      if (txt && map[l.fileId] && ids.indexOf(l.fileId) >= 0) kept[l.fileId] = txt.slice(0, 200);
+    });
+  }
+  let keptIds = Object.keys(kept);
+  if (keptIds.length > target) keptIds = sampleEven_(keptIds.map(id => map[id]).sort(byTime), target).map(p => p.fileId);
+  const intro0 = old ? String(old.intro || '').trim() : '';
+  const outro0 = old ? String(old.outro || '').trim() : '';
+
+  // 使う写真：残す写真 ＋ 足りない枠を残りの写真から撮影順に均等に選ぶ
+  const keepSet = {};
+  keptIds.forEach(id => { keepSet[id] = true; });
+  const rest = all.filter(p => !keepSet[p.fileId]);
+  const photos = keptIds.map(id => map[id]).concat(sampleEven_(rest, target - keptIds.length)).sort(byTime);
+  const todo = photos.filter(p => !keepSet[p.fileId]);
+  const needIntro = !intro0, needOutro = !outro0;
+
+  // 足りていれば AI を使わない
+  if (!todo.length && !needIntro && !needOutro) {
+    const same = keptIds.length === (old.lines || []).length;
+    const narration = {
+      intro: intro0.slice(0, 300),
+      lines: photos.map(p => ({ fileId: p.fileId, text: kept[p.fileId] })),
+      outro: outro0.slice(0, 300),
+      createdAt: old.createdAt || now_(),
+    };
+    if (!same) saveNarration_(u, req.themeId, narration);
+    return { narration, added: 0, reused: photos.length };
+  }
 
   const cm = {};
   rows_(DEF.comments).filter(c => c.email === u.email && c.type === 'manual').forEach(c => {
     (cm[c.fileId] = cm[c.fileId] || []).push(String(c.text).slice(0, 60));
   });
+  const line = p => photoLine_(p) + '|' + ((cm[p.fileId] || []).join(' / ') || '-');
+  const style = '「です・ます」の柔らかく温かい語り口。intro と outro は1〜2文、各写真の text は1〜2文（40〜60字）。' +
+    '写真から分からない事実は断定せず、本人のコメントがあれば活かす。\n';
+  const fullNew = !keptIds.length;
 
-  const prompt =
-    'テーマ「' + t.title + '」の写真を撮影順に振り返る、スライドショーのナレーションを書いてください。\n' +
-    '「です・ます」の柔らかく温かい語り口。intro と outro は1〜2文、各写真の text は1〜2文（40〜60字）。' +
-    '写真から分からない事実は断定せず、本人のコメントがあれば活かす。\n' +
-    'JSONのみ: {"intro":"...","lines":[{"fileId":"ID","text":"..."}],"outro":"..."}\n' +
-    '写真（ID|日付|場所|タグ|場面|説明|本人のコメント）:\n' +
-    photos.map(p => photoLine_(p) + '|' + ((cm[p.fileId] || []).join(' / ') || '-')).join('\n');
+  let prompt;
+  if (fullNew) {
+    prompt =
+      'テーマ「' + t.title + '」の写真を撮影順に振り返る、スライドショーのナレーションを書いてください。\n' + style +
+      'JSONのみ: {"intro":"...","lines":[{"fileId":"ID","text":"..."}],"outro":"..."}\n' +
+      '写真（ID|日付|場所|タグ|場面|説明|本人のコメント）:\n' +
+      todo.map(line).join('\n');
+  } else {
+    const keys = ['"lines":[{"fileId":"ID","text":"..."}]'];
+    if (needIntro) keys.unshift('"intro":"..."');
+    if (needOutro) keys.push('"outro":"..."');
+    const sample = sampleEven_(keptIds.map(id => map[id]).sort(byTime), 4)
+      .map(p => '- ' + String(p.takenAt || '').slice(0, 10) + ' ' + kept[p.fileId]).join('\n');
+    if (!todo.length) {
+      prompt =
+        'テーマ「' + t.title + '」の写真を撮影順に振り返るスライドショーの、' +
+        [needIntro ? '冒頭 intro' : '', needOutro ? '結び outro' : ''].filter(Boolean).join('と') +
+        'だけを書いてください。すでにある文章と口調をそろえてください。\n' + style +
+        'JSONのみ: {' + keys.filter(k => k.indexOf('lines') < 0).join(',') + '}\n' +
+        'すでにある文章の例:\n' + sampleEven_(keptIds.map(id => map[id]).sort(byTime), 4)
+          .map(p => '- ' + String(p.takenAt || '').slice(0, 10) + ' ' + kept[p.fileId]).join('\n');
+    } else prompt =
+      'テーマ「' + t.title + '」の写真を撮影順に振り返るスライドショーに、写真を追加しました。' +
+      '下の「追加した写真」だけナレーションを書き足してください' +
+      (needIntro || needOutro ? '（あわせて' + [needIntro ? '冒頭 intro' : '', needOutro ? '結び outro' : ''].filter(Boolean).join('と') + 'も）' : '') +
+      '。すでにある文章と口調をそろえ、同じ言い回しの繰り返しは避けてください。\n' + style +
+      'JSONのみ: {' + keys.join(',') + '}\n' +
+      'すでにある文章の例:\n' + sample + '\n' +
+      '追加した写真（ID|日付|場所|タグ|場面|説明|本人のコメント）:\n' +
+      todo.map(line).join('\n');
+  }
 
   const j = geminiJson_([{ text: prompt }]);
   const got = {};
   (Array.isArray(j.lines) ? j.lines : []).forEach(l => { if (l && l.fileId) got[l.fileId] = String(l.text || '').slice(0, 200); });
   const narration = {
-    intro: String(j.intro || '').slice(0, 300),
-    lines: photos.map(p => ({ fileId: p.fileId, text: got[p.fileId] || '' })),
-    outro: String(j.outro || '').slice(0, 300),
+    intro: (intro0 || String(j.intro || '')).slice(0, 300),
+    lines: photos.map(p => ({ fileId: p.fileId, text: kept[p.fileId] || got[p.fileId] || '' })),
+    outro: (outro0 || String(j.outro || '')).slice(0, 300),
     createdAt: now_(),
   };
+  saveNarration_(u, req.themeId, narration);
+  return { narration, added: todo.filter(p => got[p.fileId]).length, reused: keptIds.length };
+}
+
+function saveNarration_(u, themeId, narration) {
   withLock_(() => {
-    const r = findTheme_(u, req.themeId);
+    const r = findTheme_(u, themeId);
     patch_(DEF.themes, r._row, { narration: JSON.stringify(narration), updatedAt: now_() });
   });
-  return { narration };
 }
 
 function ttsFolder_() {
