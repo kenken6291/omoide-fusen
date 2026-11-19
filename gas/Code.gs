@@ -1,10 +1,10 @@
 /**
  * おもいで付箋ボード (omoide-fusen) — Google Apps Script バックエンド
- * Version 1.8.2
+ * Version 1.9.0
  *
  * ── スクリプトプロパティ ──────────────────────────────
  *   GEMINI_API_KEY          (必須) Google AI Studio の API キー
- *   GEMINI_MODEL            (任意) 既定: gemini-3.5-flash（使えなければ順に代替モデルを試す）
+ *   GEMINI_MODEL            (任意) 既定: 自動（gemini-flash-latest → gemini-4-hydrogen → …）。画面で選んだモデルが優先
  *   TTS_MODEL               (任意) 既定: gemini-3.8-flash-tts（使えなければ順に代替モデルを試す）
  *   TTS_VOICE               (任意) 既定: Kore
  *   GOOGLE_MAPS_SERVER_KEY  (任意) Geocoding API 用サーバーキー。未設定なら GAS 組み込み Maps
@@ -26,7 +26,7 @@
  *   ※ コードを変更したら「デプロイを管理 > 編集 > 新バージョン」で再デプロイ
  */
 
-const APP_VERSION = '1.8.2';
+const APP_VERSION = '1.9.0';
 
 const DEF = {
   users:    { name: 'Users',    cols: ['email', 'nickname', 'passwordHash', 'salt', 'isFirstLogin', 'failCount', 'lockedUntil', 'folderId', 'homeFolderId', 'createdAt', 'lastLoginAt'] },
@@ -104,6 +104,7 @@ function doPost(e) {
   let res;
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    MEMO.model = cleanModel_(req.model);   // v1.9.0: 画面で選んだ Gemini モデル（'' = 自動）
     const action = String(req.action || '');
     if (PUBLIC_ACTIONS[action]) {
       res = PUBLIC_ACTIONS[action](req);
@@ -127,6 +128,7 @@ function doPost(e) {
       throw err_('不明な操作です: ' + action);
     }
     res = Object.assign({ ok: true, version: APP_VERSION }, res || {});
+    if (MEMO.usedModel) { res.aiModel = MEMO.usedModel; res.aiRequested = MEMO.model || ''; }
   } catch (ex) {
     res = { ok: false, error: (ex && ex.message) || String(ex), code: (ex && ex.code) || 'ERROR', version: APP_VERSION };
   }
@@ -1819,11 +1821,35 @@ function callGemini_(model, body) {
   }
 }
 
-/* モデル候補（上から順に試す。終了したモデルは自動でとばす） */
-const TEXT_MODELS = ['gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-3.1-flash-lite'];
+/* ── モデル候補 ──
+ * 自動モード（画面で未選択）は AUTO_MODELS を先頭から順に試す
+ *   gemini-flash-latest : Google が常に最新の汎用モデルへ差し替えるエイリアス
+ *   gemini-4-hydrogen   : 2026年11月時点の汎用最新モデル（「日々の暮らしをサポート」）
+ *   gemini-3.8-flash    : 保険
+ * 画面で選んだモデルが使えない（404/403/モデル名エラー）ときも、このリストへ自動で切り替わる */
+const AUTO_MODELS = ['gemini-flash-latest', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+const TEXT_MODELS = AUTO_MODELS.concat(['gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-3.1-flash-lite']);
 const TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
+const GEMINI_MODEL_PATTERN = /^gemini-[a-z0-9][a-z0-9.\-]{0,60}$/;
 
-/** 前回うまくいったモデル → スクリプトプロパティ → 既定候補 の順に並べる */
+/** 画面から来たモデル名を検査（文章用モデルだけ許可。不正なら '' = 自動） */
+function cleanModel_(m) {
+  m = String(m || '').trim().toLowerCase();
+  if (!GEMINI_MODEL_PATTERN.test(m) || /tts|image|embed|live|audio/.test(m)) return '';
+  return m;
+}
+
+/** 文章・画像解析用：画面で選んだモデル → スクリプトプロパティ GEMINI_MODEL → 自動の候補 */
+function textModels_() {
+  const list = [];
+  const add = m => { if (m && list.indexOf(m) < 0) list.push(m); };
+  add(MEMO.model);
+  add(cleanModel_(prop_('GEMINI_MODEL', '')));
+  TEXT_MODELS.forEach(add);
+  return list;
+}
+
+/** TTS用：前回うまくいったモデル → スクリプトプロパティ → 既定候補 の順に並べる */
 function modelList_(propKey, defaults) {
   const ok = prop_(propKey + '_OK', '');
   const set = prop_(propKey, '');
@@ -1838,7 +1864,8 @@ function callGeminiAny_(models, body, okKey) {
   for (let i = 0; i < models.length; i++) {
     try {
       const j = callGemini_(models[i], body);
-      if (prop_(okKey, '') !== models[i]) PropertiesService.getScriptProperties().setProperty(okKey, models[i]);
+      MEMO.lastModel = models[i];
+      if (okKey && prop_(okKey, '') !== models[i]) PropertiesService.getScriptProperties().setProperty(okKey, models[i]);
       return j;
     } catch (e) {
       last = e;
@@ -1846,7 +1873,7 @@ function callGeminiAny_(models, body, okKey) {
       const gone = e.code === 'GEMINI_404' || e.code === 'GEMINI_403' ||
         (e.code === 'GEMINI_400' && !/thinking|media_?resolution/i.test(m) && /model|not (found|supported)|deprecat|no longer/i.test(m));
       if (!gone) throw e;
-      console.warn('Gemini モデル ' + models[i] + ' は使えません: ' + m);
+      console.warn('Gemini モデル ' + models[i] + ' は使えません（次の候補へ切替）: ' + m);
     }
   }
   throw last || err_('使えるGeminiモデルが見つかりませんでした。');
@@ -1863,16 +1890,18 @@ function geminiText_(parts, json) {
   const mr = prop_('ANALYZE_MEDIA_RES', 'MEDIA_RESOLUTION_LOW');
   if (imgs && mr !== 'off') gc.mediaResolution = mr;
   const body = { contents: [{ role: 'user', parts }], generationConfig: gc };
-  const models = modelList_('GEMINI_MODEL', TEXT_MODELS);
+  const models = textModels_();
   let j;
   try {
-    j = callGeminiAny_(models, body, 'GEMINI_MODEL_OK');
+    j = callGeminiAny_(models, body, null);
   } catch (e) {
+    // 上位モデル（4 Neon / 4 Carbon など）は思考0・低解像度指定を受け付けないことがある → 外して再試行
     if (e.code !== 'GEMINI_400' || (!gc.thinkingConfig && !gc.mediaResolution)) throw e;
     delete gc.thinkingConfig;
     delete gc.mediaResolution;
-    j = callGeminiAny_(models, body, 'GEMINI_MODEL_OK');
+    j = callGeminiAny_(models, body, null);
   }
+  MEMO.usedModel = MEMO.lastModel;
   usageAdd_(MEMO.email, imgs ? 'i' : 't', imgs || 1);
   const c = j.candidates && j.candidates[0];
   const t = c && c.content && c.content.parts ? c.content.parts.map(p => p.text || '').join('') : '';
@@ -2074,7 +2103,7 @@ function testTts() {
 }
 function testText() {
   const body = { contents: [{ role: 'user', parts: [{ text: '「テスト」とだけ返してください。' }] }] };
-  modelList_('GEMINI_MODEL', TEXT_MODELS).forEach(m => {
+  textModels_().concat(['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon']).forEach(m => {
     try { callGemini_(m, body); console.log(m + ' : OK'); } catch (e) { console.log(m + ' : NG ' + e.message); }
   });
 }

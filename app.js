@@ -7,7 +7,7 @@
    * ============================================================ */
   const CFG = window.APP_CONFIG || {};
   const VERSION = CFG.VERSION || '0.0.0';
-  const KEY = { gas: 'omoide.gasUrl', token: 'omoide.token', user: 'omoide.user', view: 'omoide.view', voice: 'omoide.voice', aiNar: 'omoide.aiNarration' };
+  const KEY = { gas: 'omoide.gasUrl', token: 'omoide.token', user: 'omoide.user', view: 'omoide.view', voice: 'omoide.voice', aiNar: 'omoide.aiNarration', model: 'omoide.model' };
   const COLORS = [
     { v: '#FFEF7A', n: 'きいろ' }, { v: '#FFB8D2', n: 'ピンク' }, { v: '#A9E3F2', n: 'みずいろ' },
     { v: '#CBEB98', n: 'きみどり' }, { v: '#FFC98A', n: 'オレンジ' },
@@ -55,6 +55,15 @@
   const splitList = s => String(s || '').split(/[、,，\n]+/).map(x => x.trim()).filter(Boolean);
   const gasUrl = () => (localStorage.getItem(KEY.gas) || CFG.GAS_URL || '').trim();
   const voice = () => localStorage.getItem(KEY.voice) || CFG.TTS_VOICE || 'Kore';
+  /* Geminiモデル（'' = 自動）。config.js の選択肢にないものは自動扱い */
+  const MODEL_OPTIONS = Array.isArray(CFG.GEMINI_MODEL_OPTIONS) && CFG.GEMINI_MODEL_OPTIONS.length
+    ? CFG.GEMINI_MODEL_OPTIONS : [{ value: '', label: '自動モード（汎用の最新）' }];
+  const aiModel = () => {
+    const saved = localStorage.getItem(KEY.model);
+    const m = saved !== null ? saved : (CFG.GEMINI_MODEL || '');
+    return MODEL_OPTIONS.some(o => o.value === m) ? m : '';
+  };
+  const modelLabel = v => { const o = MODEL_OPTIONS.find(x => x.value === v); return o ? o.label : v; };
   const theme = id => S.themes.find(t => t.themeId === id);
   const photo = id => S.photoMap.get(id) || { fileId: id };
   const viewKey = () => KEY.view + (S.viewing ? ':' + S.viewing.email : '');
@@ -199,6 +208,8 @@
       throw new Error('GASのURLが設定されていません。設定画面で入力してください。');
     }
     const body = Object.assign({ action, token: S.token }, data);
+    const m = aiModel();
+    if (m) body.model = m;
     if (S.viewing) {
       if (RO_ACTIONS.has(action)) body.asOwner = S.viewing.email;
       else if (!ACCOUNT_ACTIONS.has(action)) throw new Error('閲覧のみのボードでは、この操作はできません。');
@@ -238,6 +249,7 @@
       throw new Error(res.error || 'エラーが発生しました。');
     }
     if (res.usage) S.usage = res.usage;
+    if (res.aiModel) { S.aiUsed = { model: res.aiModel, requested: res.aiRequested || '' }; renderModelUsed(); }
     checkServerVersion(res.version);
     return res;
   }
@@ -479,7 +491,7 @@
     });
   }
   /* 画面とGASのバージョンが合っていないときに一度だけ知らせる */
-  const MIN_SERVER = '1.8.4';
+  const MIN_SERVER = '1.9.0';
   let versionWarned = false;
   function cmpVer(a, b) {
     const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -1008,6 +1020,17 @@
    * ============================================================ */
   const voiceSel = $('#dlg-settings [name=voice]');
   voiceSel.innerHTML = VOICES.map(v => `<option value="${v.v}">${esc(v.n)}</option>`).join('');
+  const modelSel = $('#dlg-settings [name=model]');
+  modelSel.innerHTML = MODEL_OPTIONS.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+  function renderModelUsed() {
+    const el = $('#model-used');
+    if (!el) return;
+    const u = S.aiUsed;
+    if (!u) { el.textContent = ''; return; }
+    el.textContent = u.requested && u.requested !== u.model
+      ? `前回は ${u.model} を使いました（${u.requested} が使えなかったため自動で切替）。`
+      : `前回は ${u.model} を使いました。`;
+  }
   function renderUsage() {
     const u = S.usage;
     if (!u) { $('#usage-text').textContent = '—'; return; }
@@ -1031,6 +1054,8 @@
     d.querySelector('[name=gasUrl]').value = localStorage.getItem(KEY.gas) || '';
     d.querySelector('[name=gasUrl]').placeholder = CFG.GAS_URL || 'https://script.google.com/macros/s/…/exec';
     voiceSel.value = voice();
+    modelSel.value = aiModel();
+    renderModelUsed();
     const member = !!(S.token && S.user && !S.user.isFirstLogin);
     $('#settings-member').hidden = !member;
     if (member) {
@@ -1052,8 +1077,9 @@
     }
     url ? localStorage.setItem(KEY.gas, url) : localStorage.removeItem(KEY.gas);
     localStorage.setItem(KEY.voice, voiceSel.value);
+    localStorage.setItem(KEY.model, modelSel.value);
     $('#dlg-settings').close();
-    toast('設定を保存しました。');
+    toast('設定を保存しました。（AIモデル：' + modelLabel(modelSel.value) + '）');
   });
   /* 接続の診断：GET（doGet）と POST（doPost）を順に試して、どこで止まっているかを表示 */
   $('#btn-test').addEventListener('click', async () => {
