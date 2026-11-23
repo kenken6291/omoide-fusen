@@ -1,4 +1,4 @@
-/* おもいで付箋ボード — app.js  v1.8.1 */
+/* おもいで付箋ボード — app.js  v1.10.0 */
 (() => {
   'use strict';
 
@@ -28,7 +28,8 @@
   /** 閲覧のみのボードで使える操作（サーバー側の READONLY_ACTIONS と同じ） */
   const RO_ACTIONS = new Set(['bootstrap', 'getImages', 'listComments', 'tts']);
   /** 閲覧中でも自分のアカウントに対して行う操作 */
-  const ACCOUNT_ACTIONS = new Set(['logout', 'listShares', 'addShare', 'removeShare', 'usage', 'me', 'changePassword', 'openLink']);
+  const ACCOUNT_ACTIONS = new Set(['logout', 'listShares', 'addShare', 'removeShare', 'usage', 'me', 'changePassword', 'openLink',
+    'listMusic', 'saveMusic', 'deleteMusic', 'reorderMusic']);  // BGM は自分のリスト（閲覧中のボードに関係なく使える）
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const S = {
@@ -317,6 +318,7 @@
     localStorage.removeItem(KEY.token); localStorage.removeItem(KEY.user);
     imgCache.clear();
     IDB.clear();
+    document.dispatchEvent(new Event('omoide:logout'));   // BGM を止める（bgm.js）
   }
 
   function showAuth(panel) {
@@ -420,6 +422,7 @@
   async function enterApp() {
     $('#auth').hidden = true; $('#app').hidden = false;
     await loadBoard();
+    document.dispatchEvent(new Event('omoide:login'));    // BGM の曲リストを読み込む（bgm.js）
     afterBoardLoaded();
     await openPendingLink();
   }
@@ -2055,6 +2058,13 @@
     const q = new URLSearchParams(location.search);
     const parts = ['share_title', 'share_text', 'share_url'].map(k => (q.get(k) || '').trim()).filter(Boolean);
     if (!parts.length) return;
+    // v1.10.0: YouTube / YouTube Music から「共有」された時は、BGMの曲として登録画面を開く（bgm.js）
+    const yt = parts.join(' ').match(/https?:\/\/(?:[\w-]+\.)?(?:youtube\.com|youtu\.be)\/[^\s]+/i);
+    if (yt) {
+      sessionStorage.setItem('omoide.bgmShare', JSON.stringify({ url: yt[0], title: q.get('share_title') || '' }));
+      history.replaceState(null, '', location.pathname);
+      return;
+    }
     S.sharedLoc = uniq(parts).join('\n');
     sessionStorage.setItem(SHARE_KEY, S.sharedLoc);
     history.replaceState(null, '', location.pathname);
@@ -3162,6 +3172,10 @@
     const player = new Audio();
     player.preload = 'auto';
     const alive = () => sess === V.session;
+    // v1.10.0: ナレーションが鳴っている間は BGM の音量を下げる（bgm.js）
+    const narState = on => document.dispatchEvent(new CustomEvent('omoide:narration', { detail: { on } }));
+    player.addEventListener('playing', () => narState(player.duration > 0.5 || !isFinite(player.duration)));
+    ['pause', 'ended', 'emptied'].forEach(ev => player.addEventListener(ev, () => narState(false)));
 
     const pauseBtn = ctrlBtn('一時停止', () => {
       if (!running) return;
@@ -3189,6 +3203,7 @@
     V.cleanup = () => {
       if (narAbort) narAbort.abort();
       player.pause(); player.removeAttribute('src');
+      narState(false);
       $$('.c-layer', stage).forEach(l => { if (l._map) l._map.remove(); });
     };
 
@@ -3434,6 +3449,7 @@
       const aiBox = $('#c-ai', stage);
       if (aiBox) { aiOn = aiBox.checked; localStorage.setItem(KEY.aiNar, aiOn ? 'on' : 'off'); }
       voiceBtn.textContent = voiceOn ? '音声 オン' : '音声 オフ';
+      document.dispatchEvent(new Event('omoide:cinema-start'));   // 設定に応じて BGM も流す（bgm.js）
       // iOS 等の自動再生制限を解除するため、クリック内で無音を一度鳴らす
       player.src = URL.createObjectURL(pcmToWav(new Uint8Array(4800), 24000));
       player.play().catch(() => {});
@@ -3443,6 +3459,9 @@
       ensureLeaflet().catch(() => {}).then(run);
     });
   }
+  /* bgm.js など、別ファイルの機能から使う窓口 */
+  window.OmoideApp = { api, toast, esc, busy, loggedIn: () => !!(S.token && S.user && !S.user.isFirstLogin) };
+
   /* ============================================================
    * 起動
    * ============================================================ */

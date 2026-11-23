@@ -1,6 +1,24 @@
-# おもいで付箋ボード（omoide-fusen） v1.8.1
+# おもいで付箋ボード（omoide-fusen） v1.10.0
 
 Googleドライブの写真をテーマごとに仮想ホワイトボード上の付箋へまとめ、ランダム・アルバム・走馬灯の3つのモードで振り返る Web アプリです。
+
+## v1.10.0 の変更点（BGM／バックミュージック）
+
+- 画面右下の **♪ボタン** から BGM プレーヤーを開けるようにしました（ボード・写真一覧・走馬灯などのビューワーの上でも使えます）
+  - ⏮ 前の曲／▶ 再生・⏸ 一時停止／⏭ 次の曲／流し方（🔁 順番にくり返す・🔀 シャッフル・🔂 1曲をくり返す）／音量
+  - 「－」で小さくしても再生は続きます。再生中は♪ボタンが動くイコライザー表示になります
+- **曲の一覧・登録** 画面で、流す曲を登録・並べ替え（↑↓）・名前の変更・削除できます。登録できるのは次の3種類
+  1. **YouTube・YouTube Music のリンク**（曲／プレイリスト）。曲とプレイリストの両方が入ったリンクは「この曲だけ」「プレイリストごと」を選べます。サムネイルと曲名を自動で表示。「YouTubeで探す」「YouTube Musicで探す」ボタンと「貼り付け」ボタン付き
+  2. **音声ファイルのURL**（mp3・m4a など。Googleドライブの共有リンクも可）
+  3. **この端末の音声ファイル**（ブラウザ内に保存。ほかの端末では流れません）
+- スマホで YouTube／YouTube Music アプリの「共有」→「おもいで付箋」を選ぶと、そのまま登録画面が開きます（ホーム画面に追加した場合）
+- 走馬灯との連携（設定画面で切替）：再生と一緒に BGM を流す／ナレーション中は BGM を小さくする
+- 前回 BGM を流したまま閉じた時は、次に開いて最初に画面に触れた時に続きを流します（設定で切替）
+- 曲の一覧は **アカウントに保存**（新しいシート `Music`）。GAS が古いままの時はこの端末に保存し、GAS を更新すると自動でアカウントへ移します
+- 新しいファイル `bgm.js` を追加。GAS に `listMusic / saveMusic / deleteMusic / reorderMusic` を追加
+
+> 埋め込み再生を持ち主が許可していない曲（公式MVの一部など）は流せません。その時は自動で次の曲へ進みます。
+> iPhone／iPad はブラウザの仕様で音量スライダーが効かず、本体の音量ボタンで調整します。
 
 ## v1.8.1 の変更点
 
@@ -81,6 +99,7 @@ omoide-fusen/
 ├── style.css
 ├── config.js         GAS_URL・バージョン・走馬灯の秒数・同時アップロード数
 ├── app.js
+├── bgm.js            BGM（バックミュージック）プレーヤー（v1.10.0）
 ├── manifest.webmanifest  ホーム画面への追加・Googleマップからの共有の受け取り
 ├── sw.js             サービスワーカー（キャッシュなし）
 ├── icons/            アプリのアイコン
@@ -94,7 +113,7 @@ omoide-fusen/
 [ブラウザ GitHub Pages]  ── IndexedDB（画像キャッシュ）
    │  POST (text/plain) {action, token, asOwner?, ...}
    ▼
-[GAS Code.gs] ──► Spreadsheet（Users / Sessions / Photos / Themes / Comments / Shares）
+[GAS Code.gs] ──► Spreadsheet（Users / Sessions / Photos / Themes / Comments / Shares / Music）
               ──► Google Drive（写真・サムネイル・EXIF・_tts-cache）
               ──► Maps / Geocoding API（撮影地名）
               ──► Gemini API（解析・テーマ検索・提案・ナレーション・回想コメント）
@@ -112,6 +131,7 @@ omoide-fusen/
 | Photos | fileId, email, fileName, mimeType, takenAt, lat, lng, place, tags(JSON), mood, scene, description, status(pending/done/error), analyzedAt, addedAt |
 | Themes | themeId, email, title, color, x, y, photoIds(JSON), coverFileId, narration(JSON), earthVideoUrl, createdAt, updatedAt, **excludedIds(JSON)** |
 | Comments | commentId, email, fileId, text, type(manual/ai), createdAt |
+| **Music**（v1.10.0） | musicId, email, title, kind(youtube/url), url, videoId, listId, sort, createdAt, updatedAt |
 | **Shares** | ownerEmail, viewerEmail, createdAt, **enabled（TRUE＝公開中／FALSE＝停止中）, allThemes（TRUE＝すべての付箋）, themeIds(JSON：公開する付箋), groupName（家族/友人/その他）, updatedAt** |
 
 AI の利用回数は、スクリプトプロパティ `u:YYYY-MM-DD` に日別で記録しています（14日より古いものは自動削除）。

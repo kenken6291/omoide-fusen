@@ -13,7 +13,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%93%8C%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.9.1">
+<link rel="stylesheet" href="style.css?v=1.10.0">
 </head>
 <body>
 
@@ -530,6 +530,14 @@
         <p class="muted small" id="share-summary">家族や友人など、指定した会員にだけ付箋を公開できます（閲覧のみ）。</p>
         <button type="button" class="btn small" id="btn-open-publish">公開の管理を開く</button>
       </section>
+      <section class="set-sec" id="bgm-settings">
+        <h3>BGM（バックミュージック）</h3>
+        <p class="muted small" id="bgm-set-summary">YouTube・YouTube Music・音声ファイルを登録して、ボードを見ながら流せます。</p>
+        <label class="check-row"><input type="checkbox" id="bgm-opt-resume"> アプリを開いたら、前回のBGMの続きを流す（最初に画面に触れた時に始まります）</label>
+        <label class="check-row"><input type="checkbox" id="bgm-opt-cinema"> 走馬灯を再生したら、BGMも一緒に流す</label>
+        <label class="check-row"><input type="checkbox" id="bgm-opt-duck"> 走馬灯のナレーション中は、BGMを小さくする</label>
+        <button type="button" class="btn small" id="bgm-open-from-settings">曲の一覧・登録を開く</button>
+      </section>
       <section class="set-sec account">
         <p><strong id="acc-name"></strong><br><span class="muted" id="acc-email"></span></p>
         <button type="button" class="btn small" data-action="logout">ログアウト</button>
@@ -612,6 +620,66 @@
   </form>
 </dialog>
 
+
+<!-- ===================== BGM（v1.10.0） ===================== -->
+<dialog id="dlg-bgm" class="dlg wide">
+  <form>
+    <h2>BGM（バックミュージック）</h2>
+    <p class="muted small" id="bgm-storage-note"></p>
+
+    <ol id="bgm-list" class="bgm-list" aria-label="登録した曲"></ol>
+    <p id="bgm-empty" class="bgm-empty" hidden>まだ曲が登録されていません。下の「曲を登録する」から追加してください。</p>
+
+    <details class="bgm-add" id="bgm-add" open>
+      <summary>曲を登録する</summary>
+      <div class="bgm-src" role="radiogroup" aria-label="曲の種類">
+        <label><input type="radio" name="bgmSrc" value="youtube" checked><span>YouTube・YouTube Music</span></label>
+        <label><input type="radio" name="bgmSrc" value="url"><span>音声ファイルのURL</span></label>
+        <label><input type="radio" name="bgmSrc" value="local"><span>この端末の音声ファイル</span></label>
+      </div>
+
+      <div data-src="youtube">
+        <label class="field"><span>YouTube・YouTube Music のリンク</span>
+          <span class="row"><input id="bgm-yt-url" type="url" inputmode="url" placeholder="https://music.youtube.com/watch?v=… や https://youtu.be/…" autocomplete="off">
+          <button type="button" class="btn small" id="bgm-paste">貼り付け</button></span></label>
+        <div id="bgm-yt-preview" class="bgm-preview" hidden></div>
+        <fieldset id="bgm-yt-which" class="bgm-which" hidden>
+          <legend>このリンクには曲とプレイリストの両方が入っています</legend>
+          <label><input type="radio" name="bgmWhich" value="song" checked> この曲だけ</label>
+          <label><input type="radio" name="bgmWhich" value="list"> プレイリストごと（最初の曲から順に流す）</label>
+        </fieldset>
+        <div class="bgm-find">
+          <p class="muted small">リンクが手元にない時は、探して開いた曲の「共有」→「リンクをコピー」で取得して、上に貼り付けてください。</p>
+          <div class="row wrap">
+            <input id="bgm-find-q" type="search" placeholder="曲名・歌手名で探す" aria-label="探す言葉">
+            <button type="button" class="btn small" data-find="yt">YouTubeで探す</button>
+            <button type="button" class="btn small" data-find="ytm">YouTube Musicで探す</button>
+          </div>
+        </div>
+      </div>
+
+      <div data-src="url" hidden>
+        <label class="field"><span>音声ファイルのURL（mp3・m4a・ogg・wav など）</span>
+          <input id="bgm-file-url" type="url" inputmode="url" placeholder="https://…/music.mp3" autocomplete="off"></label>
+        <p class="muted small">Googleドライブの共有リンク（リンクを知っている全員が閲覧可）も使えます。大きなファイルは再生できないことがあります。</p>
+      </div>
+
+      <div data-src="local" hidden>
+        <label class="btn small file-btn">音声ファイルを選ぶ<input type="file" id="bgm-local-file" accept="audio/*" multiple hidden></label>
+        <p class="muted small" id="bgm-local-name">選んだファイルはこの端末（このブラウザ）の中にだけ保存され、ほかの端末では流れません。</p>
+      </div>
+
+      <label class="field" id="bgm-title-wrap"><span>曲の名前（空なら自動で付けます）</span>
+        <input id="bgm-title" maxlength="120" placeholder="例：思い出のメロディ"></label>
+      <div class="row"><button type="button" class="btn primary small" id="bgm-add-btn">登録する</button></div>
+    </details>
+
+    <div class="dlg-actions">
+      <button type="button" class="btn" data-close>閉じる</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- ===================== ビューワー ===================== -->
 <div id="viewer" class="viewer" hidden>
   <header class="viewer-bar">
@@ -631,10 +699,38 @@
   <div id="v-controls" class="viewer-controls"></div>
 </div>
 
+
+<!-- BGM プレーヤー（画面の右下。走馬灯などのビューワーの上にも表示） -->
+<div id="bgm-dock" class="bgm-dock" data-state="closed" hidden>
+  <button type="button" class="bgm-fab" id="bgm-fab" aria-label="BGM（バックミュージック）" aria-expanded="false">
+    <span class="bgm-note" aria-hidden="true">♪</span>
+    <span class="bgm-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+  </button>
+  <section class="bgm-card" id="bgm-card" aria-label="BGM プレーヤー">
+    <header class="bgm-head">
+      <strong class="bgm-now" id="bgm-now">BGM</strong>
+      <button type="button" class="bgm-x" id="bgm-min" aria-label="小さくする">－</button>
+    </header>
+    <div class="bgm-screen" id="bgm-screen">
+      <div id="bgm-yt-host" class="bgm-yt-host"><div id="bgm-yt"></div></div>
+      <div class="bgm-art" id="bgm-art" aria-hidden="true">♪</div>
+    </div>
+    <div class="bgm-ctrl">
+      <button type="button" class="bgm-b" id="bgm-prev" aria-label="前の曲">⏮</button>
+      <button type="button" class="bgm-b big" id="bgm-play" aria-label="再生">▶</button>
+      <button type="button" class="bgm-b" id="bgm-next" aria-label="次の曲">⏭</button>
+      <button type="button" class="bgm-b mode" id="bgm-mode" aria-label="流し方">🔁</button>
+    </div>
+    <label class="bgm-vol"><span aria-hidden="true">🔈</span><input type="range" id="bgm-vol" min="0" max="100" step="1" aria-label="音量"><span aria-hidden="true">🔊</span></label>
+    <button type="button" class="btn small wide" id="bgm-open">曲の一覧・登録</button>
+  </section>
+</div>
+
 <div id="busy" class="busy" hidden><div class="busy-card"><span class="spinner" aria-hidden="true"></span><p id="busy-msg"></p></div></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="config.js?v=1.9.1"></script>
-<script src="app.js?v=1.9.1"></script>
+<script src="config.js?v=1.10.0"></script>
+<script src="app.js?v=1.10.0"></script>
+<script src="bgm.js?v=1.10.0"></script>
 </body>
 </html>

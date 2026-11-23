@@ -1,4 +1,4 @@
-/* おもいで付箋ボード — style.css  v1.7.3 */
+/* おもいで付箋ボード — style.css  v1.10.0 */
 
 :root {
   --board: #E9EDF1;
@@ -735,3 +735,84 @@ body.readonly .note { cursor: pointer; }
 .link-note { background: #fff; border-radius: 8px; padding: 10px 12px; font-weight: 700; }
 .send-btns a.btn { color: var(--ink); }
 .send-btns a.btn.line { color: #fff; }
+
+/* ---------- BGM（バックミュージック） v1.10.0 ---------- */
+.bgm-dock { position: fixed; right: 14px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 26px); z-index: 60; }
+#viewer:not([hidden]) ~ .bgm-dock { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 66px); }
+#auth:not([hidden]) ~ .bgm-dock { display: none; }
+.bgm-fab {
+  width: 52px; height: 52px; border-radius: 50%; border: 1.5px solid var(--ink); background: var(--paper);
+  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .35); cursor: pointer; display: grid; place-items: center;
+  font-size: 1.45rem; padding: 0; color: var(--ink);
+}
+.bgm-fab:hover { background: #F4F6F9; }
+.bgm-dock[data-state=open] .bgm-fab { display: none; }
+.bgm-eq { display: none; gap: 3px; align-items: flex-end; height: 18px; }
+.bgm-dock.playing .bgm-note { display: none; }
+.bgm-dock.playing .bgm-eq { display: flex; }
+.bgm-eq i { display: block; width: 4px; height: 10px; background: var(--marker); border-radius: 2px; animation: bgmEq 1s ease-in-out infinite; }
+.bgm-eq i:nth-child(2) { animation-delay: -.35s; }
+.bgm-eq i:nth-child(3) { animation-delay: -.7s; }
+@keyframes bgmEq { 0%, 100% { height: 5px; } 50% { height: 18px; } }
+@media (prefers-reduced-motion: reduce) { .bgm-eq i { animation: none; height: 12px; } }
+
+.bgm-card { width: 238px; background: #fff; border-radius: 14px; padding: 10px 12px 12px; border: 1px solid #DCE2E9; box-shadow: 0 18px 40px -14px rgba(0, 0, 0, .45); }
+/* 小さくしている間も YouTube の再生を続けるため、消さずに画面の外へ置く */
+.bgm-dock[data-state=closed] .bgm-card { position: fixed; left: -10000px; top: 0; visibility: hidden; pointer-events: none; }
+.bgm-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.bgm-now { flex: 1; min-width: 0; font-size: .85rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bgm-x { flex: none; border: 0; background: #F1F3F6; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-weight: 700; }
+.bgm-screen { position: relative; width: 212px; height: 119px; margin: 0 auto; border-radius: 8px; overflow: hidden; background: #1E2B3A; }
+.bgm-yt-host { position: absolute; inset: 0; }
+.bgm-yt-host iframe { width: 212px; height: 119px; display: block; border: 0; }
+.bgm-art { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; color: #fff; font-size: 2.6rem; background: linear-gradient(135deg, #2457C5, #7FC8DE); }
+.bgm-dock[data-kind=youtube] .bgm-art { display: none; }
+.bgm-ctrl { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 10px 0 4px; }
+.bgm-b { width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid var(--ink); background: #fff; cursor: pointer; font-size: .95rem; display: grid; place-items: center; padding: 0; }
+.bgm-b:hover:not(:disabled) { background: #F4F6F9; }
+.bgm-b:disabled { opacity: .4; cursor: not-allowed; }
+.bgm-b.big { width: 48px; height: 48px; background: var(--marker); border-color: var(--marker); color: #fff; font-size: 1.15rem; }
+.bgm-b.big:hover { background: var(--marker-dark); }
+.bgm-vol { display: flex; align-items: center; gap: 6px; font-size: .85rem; margin: 4px 0 10px; }
+.bgm-vol input { flex: 1; min-width: 0; accent-color: var(--marker); }
+
+/* 曲の一覧・登録 */
+.bgm-list { list-style: none; margin: 0 0 14px; padding: 0; max-height: 38vh; overflow: auto; border: 1px solid #E3E7EC; border-radius: 10px; }
+.bgm-list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid #EEF1F4; }
+.bgm-list li:last-child { border-bottom: 0; }
+.bgm-list li.cur { background: #EEF4FF; }
+.bgm-li-play { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid var(--marker); background: #fff; color: var(--marker); cursor: pointer; padding: 0; }
+.bgm-list li.on .bgm-li-play { background: var(--marker); color: #fff; }
+.bgm-li-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bgm-li-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgm-badge { font-size: .74rem; color: var(--ink-soft); }
+.bgm-li-acts { flex: none; display: flex; gap: 2px; }
+.bgm-li-acts button { border: 0; background: transparent; cursor: pointer; padding: .35em .5em; border-radius: 6px; font-size: .82rem; color: var(--ink-soft); }
+.bgm-li-acts button:hover:not(:disabled) { background: #F1F3F6; color: var(--ink); }
+.bgm-li-acts button:disabled { opacity: .3; cursor: default; }
+.bgm-li-acts button.danger { color: var(--red); }
+.bgm-li-edit { display: flex; gap: 6px; align-items: center; }
+.bgm-li-edit input { flex: 1; min-width: 0; padding: .4em .6em; }
+.bgm-empty { background: #F7F9FB; border-radius: 10px; padding: 14px; text-align: center; color: var(--ink-soft); font-size: .9rem; margin: 0 0 14px; }
+.bgm-add { border: 1px solid #E3E7EC; border-radius: 10px; padding: 10px 12px; }
+.bgm-add summary { cursor: pointer; font-weight: 700; }
+.bgm-src { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 14px; }
+.bgm-src label { position: relative; cursor: pointer; }
+.bgm-src input { position: absolute; opacity: 0; }
+.bgm-src span { display: inline-block; border: 1.5px solid #98A4B3; border-radius: 999px; padding: .3em .85em; font-size: .85rem; background: #fff; }
+.bgm-src input:checked + span { background: var(--ink); border-color: var(--ink); color: #fff; }
+.bgm-src input:focus-visible + span { outline: 3px solid var(--marker); outline-offset: 2px; }
+.field .row input { flex: 1; min-width: 0; }
+.row.wrap { flex-wrap: wrap; }
+.bgm-preview { display: flex; gap: 10px; align-items: center; background: #F7F9FB; border-radius: 8px; padding: 8px; margin: -6px 0 12px; font-size: .85rem; }
+.bgm-preview img { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; flex: none; background: #E4E8ED; }
+.bgm-preview.bad { background: #FDECEC; color: var(--red); }
+.bgm-pl-icon { width: 96px; height: 54px; flex: none; display: grid; place-items: center; background: #1E2B3A; color: #fff; border-radius: 4px; font-weight: 700; }
+.bgm-which { border: 0; padding: 0; margin: 0 0 12px; font-size: .88rem; }
+.bgm-which legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
+.bgm-which label { display: block; cursor: pointer; padding: 2px 0; }
+.bgm-find { margin: 0 0 12px; padding: 10px; background: #F7F9FB; border-radius: 8px; }
+.bgm-find p { margin: 0 0 8px; }
+.bgm-find input { flex: 1; min-width: 10em; font-size: 16px; padding: .45em .7em; border: 1.5px solid #98A4B3; border-radius: 8px; background: #fff; }
+[data-src="local"] { margin-bottom: 12px; }
+[data-src="local"] p { margin-top: 8px; }

@@ -1,6 +1,6 @@
 /**
  * おもいで付箋ボード (omoide-fusen) — Google Apps Script バックエンド
- * Version 1.9.1
+ * Version 1.10.0
  *
  * ── スクリプトプロパティ ──────────────────────────────
  *   GEMINI_API_KEY          (必須) Google AI Studio の API キー
@@ -26,7 +26,7 @@
  *   ※ コードを変更したら「デプロイを管理 > 編集 > 新バージョン」で再デプロイ
  */
 
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.10.0';
 
 const DEF = {
   users:    { name: 'Users',    cols: ['email', 'nickname', 'passwordHash', 'salt', 'isFirstLogin', 'failCount', 'lockedUntil', 'folderId', 'homeFolderId', 'createdAt', 'lastLoginAt'] },
@@ -36,6 +36,8 @@ const DEF = {
   comments: { name: 'Comments', cols: ['commentId', 'email', 'fileId', 'text', 'type', 'createdAt'] },
   // v1.8.0: enabled（公開中/停止中）・allThemes（すべての付箋）・themeIds（公開する付箋）・groupName（家族/友人/その他）を追加
   shares:   { name: 'Shares',   cols: ['ownerEmail', 'viewerEmail', 'createdAt', 'enabled', 'allThemes', 'themeIds', 'groupName', 'updatedAt'] },
+  // v1.10.0: BGM（バックミュージック）の曲リスト。kind = youtube / url
+  music:    { name: 'Music',    cols: ['musicId', 'email', 'title', 'kind', 'url', 'videoId', 'listId', 'sort', 'createdAt', 'updatedAt'] },
 };
 
 const SESSION_DAYS = 30;
@@ -46,6 +48,7 @@ const SCAN_DEPTH = 2;          // 指定フォルダから何階層下まで読�
 const SCAN_MAX_FILES = 4000;   // 1回の読み込みで扱う画像の上限
 const MAX_SHARES = 50;         // 公開できる相手の上限
 const SHARE_GROUPS = ['家族', '友人', 'その他'];
+const MAX_MUSIC = 200;         // BGMに登録できる曲の上限（1人あたり）
 
 /** 閲覧のみ許可された会員が使える操作 */
 const READONLY_ACTIONS = ['bootstrap', 'getImages', 'listComments', 'tts', 'listThemes', 'listPhotos', 'getImage'];
@@ -182,6 +185,11 @@ const PRIVATE_ACTIONS = {
   updateShares: updateShares_,
   setThemeShare: setThemeShare_,
   openLink: openLink_,
+  // BGM（v1.10.0）
+  listMusic: listMusic_,
+  saveMusic: saveMusic_,
+  deleteMusic: deleteMusic_,
+  reorderMusic: reorderMusic_,
   // Excel
   importData: importData_,
   // 旧バージョン（v1.0.x）の画面が残っていても動くように残している互換用の操作
@@ -1989,6 +1997,102 @@ function geminiJson_(parts) {
     if (m) { try { return JSON.parse(m[0]); } catch (e2) { /* fallthrough */ } }
     throw err_('AIの応答を読み取れませんでした。もう一度お試しください。');
   }
+}
+
+/* ================================================================
+ * BGM（バックミュージック）v1.10.0
+ *   曲の一覧は会員ごとに保存（閲覧中のボードに関係なく、自分のリスト）
+ * ================================================================ */
+function musicPub_(r) {
+  return {
+    musicId: String(r.musicId), title: String(r.title || ''), kind: String(r.kind || 'youtube'),
+    url: String(r.url || ''), videoId: String(r.videoId || ''), listId: String(r.listId || ''),
+    sort: num_(r.sort) || 0, createdAt: r.createdAt || '',
+  };
+}
+function myMusic_(email) {
+  return rows_(DEF.music).filter(r => r.email === email)
+    .sort((a, b) => (num_(a.sort) || 0) - (num_(b.sort) || 0) || String(a.createdAt).localeCompare(String(b.createdAt)));
+}
+function listMusic_(req, u) {
+  return { music: myMusic_(u.email).map(musicPub_) };
+}
+/** YouTube / YouTube Music の URL から動画ID・プレイリストIDを取り出す */
+function parseYouTube_(url) {
+  const s = String(url || '').trim();
+  const idOk = v => /^[A-Za-z0-9_-]{11}$/.test(v || '');
+  const listOk = v => /^[A-Za-z0-9_-]{10,}$/.test(v || '');
+  let videoId = '', listId = '';
+  const q = (k) => { const m = s.match(new RegExp('[?&]' + k + '=([^&#]+)')); return m ? decodeURIComponent(m[1]) : ''; };
+  let m = s.match(/youtu\.be\/([A-Za-z0-9_-]{11})/) || s.match(/youtube\.com\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{11})/);
+  if (m) videoId = m[1];
+  if (!videoId && idOk(q('v'))) videoId = q('v');
+  if (listOk(q('list'))) listId = q('list');
+  return { videoId: videoId, listId: listId };
+}
+function youTubeTitle_(url) {
+  try {
+    const r = UrlFetchApp.fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url), { muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) return '';
+    return String((JSON.parse(r.getContentText()) || {}).title || '').slice(0, 120);
+  } catch (e) { return ''; }
+}
+function saveMusic_(req, u) {
+  const it = req.item || {};
+  const kind = it.kind === 'url' ? 'url' : 'youtube';
+  const url = String(it.url || '').trim().slice(0, 1000);
+  if (!/^https?:\/\//i.test(url)) throw err_('URL は https:// から始まる形で入力してください。');
+  let videoId = '', listId = '';
+  if (kind === 'youtube') {
+    if (!/(youtube\.com|youtu\.be)\//i.test(url)) throw err_('YouTube または YouTube Music のリンクを入力してください。');
+    const y = parseYouTube_(url);
+    videoId = it.listOnly ? '' : y.videoId;
+    listId = it.songOnly ? '' : y.listId;
+    if (!videoId && !listId) throw err_('このリンクからは曲（動画）を見つけられませんでした。曲を再生している画面の「共有」→「リンクをコピー」で取得したURLを貼ってください。');
+  }
+  let title = String(it.title || '').trim().slice(0, 120);
+  if (!title && kind === 'youtube') {
+    title = youTubeTitle_(videoId ? 'https://www.youtube.com/watch?v=' + videoId : 'https://www.youtube.com/playlist?list=' + listId);
+    if (title && !videoId && listId) title = '［プレイリスト］' + title;
+  }
+  if (!title) title = kind === 'youtube' ? (videoId ? 'YouTube の曲' : 'YouTube のプレイリスト') : decodeURIComponent((url.split('?')[0].split('/').pop() || '音声ファイル')).slice(0, 120);
+  return withLock_(() => {
+    const mine = myMusic_(u.email);
+    const now = now_();
+    const id = String(it.musicId || '');
+    if (id) {
+      const r = mine.find(x => String(x.musicId) === id);
+      if (!r) throw err_('この曲は見つかりません（削除された可能性があります）。');
+      patch_(DEF.music, r._row, { title: title, kind: kind, url: url, videoId: videoId, listId: listId, updatedAt: now });
+    } else {
+      if (mine.length >= MAX_MUSIC) throw err_('登録できる曲は ' + MAX_MUSIC + ' 曲までです。使わない曲を削除してください。');
+      const maxSort = mine.reduce((a, r) => Math.max(a, num_(r.sort) || 0), 0);
+      insert_(DEF.music, { musicId: 'm' + Utilities.getUuid().replace(/-/g, '').slice(0, 12), email: u.email, title: title, kind: kind, url: url,
+        videoId: videoId, listId: listId, sort: maxSort + 1, createdAt: now, updatedAt: now });
+    }
+    return { music: myMusic_(u.email).map(musicPub_) };
+  });
+}
+function deleteMusic_(req, u) {
+  return withLock_(() => {
+    const id = String(req.musicId || '');
+    deleteRows_(DEF.music, myMusic_(u.email).filter(r => String(r.musicId) === id).map(r => r._row));
+    return { music: myMusic_(u.email).map(musicPub_) };
+  });
+}
+function reorderMusic_(req, u) {
+  const ids = (Array.isArray(req.ids) ? req.ids : []).map(String);
+  return withLock_(() => {
+    const mine = myMusic_(u.email);
+    const ups = [];
+    mine.forEach(r => {
+      const i = ids.indexOf(String(r.musicId));
+      const sort = i < 0 ? ids.length + 1 + (num_(r.sort) || 0) : i + 1;
+      if ((num_(r.sort) || 0) !== sort) ups.push({ row: r._row, obj: { sort: sort } });
+    });
+    patchMany_(DEF.music, ups);
+    return { music: myMusic_(u.email).map(musicPub_) };
+  });
 }
 
 /* ================================================================
