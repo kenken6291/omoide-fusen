@@ -13,7 +13,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%93%8C%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.10.0">
+<link rel="stylesheet" href="style.css?v=1.11.0">
 </head>
 <body>
 
@@ -108,6 +108,7 @@
       <button class="btn primary edit-only" id="btn-new">テーマを作る</button>
       <button class="btn edit-only" id="btn-suggest"><span class="lg">AIにテーマを提案してもらう</span><span class="sm">AI提案</span></button>
       <button class="btn edit-only" id="btn-photos">写真 <span class="pill" id="photo-count">0</span></button>
+      <button class="btn" id="btn-slide" title="スライドショー"><span aria-hidden="true">▶</span> <span class="lg">スライドショー</span><span class="sm">スライド</span></button>
       <button class="btn edit-only" id="btn-publish"><span class="lg">公開の管理</span><span class="sm">公開</span> <span class="pill" id="publish-count" hidden>0</span></button>
       <button class="icon-btn" id="btn-settings" aria-label="設定" data-open-settings>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
@@ -215,6 +216,7 @@
 <!-- ===================== 付箋メニュー ===================== -->
 <div id="note-menu" class="menu" role="menu" hidden>
   <button role="menuitem" data-act="open">開く</button>
+  <button role="menuitem" data-act="slide">スライドショー</button>
   <button role="menuitem" data-act="organize">写真を整理する（外す・表紙）</button>
   <button role="menuitem" data-act="edit">名前と色を変える</button>
   <button role="menuitem" data-act="share">公開する相手を選ぶ</button>
@@ -689,6 +691,7 @@
       <button role="tab" data-mode="random">ランダム</button>
       <button role="tab" data-mode="album">アルバム</button>
       <button role="tab" data-mode="cinema">走馬灯</button>
+      <button type="button" id="v-slide" title="この付箋でスライドショー">スライド</button>
     </div>
     <button class="icon-btn" id="v-close" aria-label="閉じる">✕</button>
   </header>
@@ -699,6 +702,103 @@
   <div id="v-controls" class="viewer-controls"></div>
 </div>
 
+
+<!-- ===================== スライドショー設定 ===================== -->
+<dialog id="dlg-slide" class="dlg wide">
+  <form>
+    <h2>スライドショー</h2>
+
+    <fieldset class="radios ss-set">
+      <legend>対象の付箋（リストから選ぶ）</legend>
+      <div class="ss-pick-head">
+        <input type="search" id="ss-filter" placeholder="題名で絞り込み" aria-label="題名で絞り込み" autocomplete="off">
+        <button type="button" class="link" data-ss-all="on">すべて選ぶ</button>
+        <button type="button" class="link" data-ss-all="off">すべて外す</button>
+      </div>
+      <div id="ss-themes" class="ss-themes"></div>
+    </fieldset>
+
+    <fieldset class="radios ss-set">
+      <legend>期間（撮影日）</legend>
+      <div class="ss-period">
+        <input type="date" id="ss-from" aria-label="いつから"><span>〜</span><input type="date" id="ss-to" aria-label="いつまで">
+        <button type="button" class="link" id="ss-period-clear">期間を消す</button>
+      </div>
+      <label class="check-row"><input type="checkbox" id="ss-nodate" checked> 撮影日がわからない写真も入れる（期間を指定した時は入りません）</label>
+    </fieldset>
+
+    <div class="ss-grid2">
+      <fieldset class="radios ss-set">
+        <legend>並べ方</legend>
+        <select id="ss-key" aria-label="並べ方">
+          <option value="date">撮影日</option>
+          <option value="title">付箋の題名</option>
+          <option value="count">付箋の写真枚数</option>
+        </select>
+        <div class="ss-seg" role="radiogroup" aria-label="順番">
+          <label><input type="radio" name="ss-order" value="asc" checked><span data-lbl="asc">昇順</span></label>
+          <label><input type="radio" name="ss-order" value="desc"><span data-lbl="desc">降順</span></label>
+          <label><input type="radio" name="ss-order" value="random"><span>ランダム</span></label>
+        </div>
+      </fieldset>
+
+      <fieldset class="radios ss-set">
+        <legend>枚数</legend>
+        <label class="ss-num">1つの付箋から <input type="number" id="ss-per" min="1" max="9999" inputmode="numeric" placeholder="全部"> 枚以下</label>
+        <label class="ss-num">全体で <input type="number" id="ss-max" min="1" max="99999" inputmode="numeric" placeholder="全部"> 枚まで</label>
+      </fieldset>
+    </div>
+
+    <fieldset class="radios ss-set">
+      <legend>切り替えの速さ</legend>
+      <div class="ss-seg" role="radiogroup" aria-label="切り替えの速さ">
+        <label><input type="radio" name="ss-speed" value="slow"><span>ゆっくり（7秒）</span></label>
+        <label><input type="radio" name="ss-speed" value="normal" checked><span>ふつう（4.5秒）</span></label>
+        <label><input type="radio" name="ss-speed" value="fast"><span>はやい（2.5秒）</span></label>
+      </div>
+    </fieldset>
+
+    <label class="check-row"><input type="checkbox" id="ss-fs-start" checked> はじめから全画面で表示する</label>
+    <label class="check-row"><input type="checkbox" id="ss-loop" checked> 最後まで来たら、最初からくり返す</label>
+    <label class="check-row"><input type="checkbox" id="ss-cap" checked> 撮影日・場所・付箋の題名を表示する</label>
+
+    <p class="ss-summary" id="ss-summary" aria-live="polite"></p>
+
+    <div class="dlg-actions">
+      <button type="button" class="btn" data-close>キャンセル</button>
+      <button type="submit" class="btn primary" id="ss-start">▶ スライドショーを始める</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===================== スライドショー ===================== -->
+<div id="slideshow" class="slideshow" hidden>
+  <div class="ss-stage" id="ss-stage">
+    <img class="ss-img" alt="" decoding="async">
+    <img class="ss-img" alt="" decoding="async">
+    <div class="ss-cap" id="ss-capbox"><span class="ss-c-theme"></span><span class="ss-c-date"></span><span class="ss-c-place"></span></div>
+    <div class="ss-loading" id="ss-loading" hidden><span class="spinner" aria-hidden="true"></span>読み込んでいます…</div>
+    <div class="ss-end" id="ss-end" hidden><p>おしまい</p><button type="button" class="btn" id="ss-again">もう一度見る</button></div>
+  </div>
+  <header class="ss-top">
+    <h2 id="ss-title">スライドショー</h2>
+    <span class="ss-count" id="ss-count"></span>
+    <button type="button" class="icon-btn" id="ss-close" aria-label="スライドショーを閉じる">✕</button>
+  </header>
+  <div class="ss-progress" aria-hidden="true"><i id="ss-prog"></i></div>
+  <div class="ss-bar" role="toolbar" aria-label="スライドショーの操作">
+    <button type="button" class="ss-b" id="ss-prev" aria-label="前の写真">⏮</button>
+    <button type="button" class="ss-b big" id="ss-play" aria-label="一時停止">⏸</button>
+    <button type="button" class="ss-b" id="ss-next" aria-label="次の写真">⏭</button>
+    <div class="ss-speed" role="radiogroup" aria-label="切り替えの速さ">
+      <button type="button" data-speed="slow">ゆっくり</button>
+      <button type="button" data-speed="normal">ふつう</button>
+      <button type="button" data-speed="fast">はやい</button>
+    </div>
+    <button type="button" class="ss-b wide" id="ss-fs" aria-label="全画面">⛶ 全画面</button>
+    <button type="button" class="ss-b wide" id="ss-setting">設定</button>
+  </div>
+</div>
 
 <!-- BGM プレーヤー（画面の右下。走馬灯などのビューワーの上にも表示） -->
 <div id="bgm-dock" class="bgm-dock" data-state="closed" hidden>
@@ -729,8 +829,8 @@
 <div id="busy" class="busy" hidden><div class="busy-card"><span class="spinner" aria-hidden="true"></span><p id="busy-msg"></p></div></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="config.js?v=1.10.0"></script>
-<script src="app.js?v=1.10.0"></script>
-<script src="bgm.js?v=1.10.0"></script>
+<script src="config.js?v=1.11.0"></script>
+<script src="app.js?v=1.11.0"></script>
+<script src="bgm.js?v=1.11.0"></script>
 </body>
 </html>

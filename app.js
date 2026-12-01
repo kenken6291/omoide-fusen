@@ -1,4 +1,4 @@
-/* おもいで付箋ボード — app.js  v1.10.0 */
+/* おもいで付箋ボード — app.js  v1.11.0 */
 (() => {
   'use strict';
 
@@ -756,6 +756,7 @@
     if (!t) return;
     const act = b.dataset.act;
     if (act === 'open') return openViewer(t);
+    if (act === 'slide') return openSlideDialog([t.themeId]);
     if (act === 'organize') return openOrganize(t);
     if (act === 'edit') return openEdit(t);
     if (act === 'share') return openThemeShare(t);
@@ -3459,6 +3460,385 @@
       ensureLeaflet().catch(() => {}).then(run);
     });
   }
+  /* ============================================================
+   * スライドショー（付箋を選んで・期間・並べ方・枚数・速さ・全画面）
+   * ============================================================ */
+  const SS_KEY = 'omoide.slideshow';
+  const SS_SPEED = { slow: 7000, normal: 4500, fast: 2500 };
+  const SS_FADE = { slow: 1100, normal: 800, fast: 450 };
+  const SS_AHEAD = 4;                      // 先読みする枚数
+  const ssDlg = $('#dlg-slide');
+  const ssEl = $('#slideshow');
+  const ssImgs = $$('.ss-img', ssEl);
+  const SS = {
+    list: [], idx: -1, playing: false, speed: 'normal', loop: true, caption: true,
+    timer: 0, seq: 0, front: 0, ready: new Map(), opts: null, idleTimer: 0,
+  };
+  const ssSaved = () => parseJson(localStorage.getItem(SS_KEY), {}) || {};
+  const ssSave = o => { try { localStorage.setItem(SS_KEY, JSON.stringify(Object.assign(ssSaved(), o))); } catch (_) { /* noop */ } };
+  const dateOf = p => { const m = String(p.takenAt || '').match(/^\d{4}-\d{2}-\d{2}/); return m ? m[0] : ''; };
+  const activeIds = t => uniq(t.photoIds.filter(isActive));
+
+  function themeRange(t) {
+    const ds = activeIds(t).map(id => dateOf(photo(id))).filter(Boolean).sort();
+    if (!ds.length) return '';
+    const f = d => d.slice(0, 7).replace('-', '/');
+    return f(ds[0]) === f(ds[ds.length - 1]) ? f(ds[0]) : `${f(ds[0])}〜${f(ds[ds.length - 1])}`;
+  }
+
+  /* --- 設定ダイアログ --- */
+  function openSlideDialog(themeIds) {
+    if (!S.themes.length) return toast('まだ付箋がありません。', 'warn');
+    const sv = ssSaved();
+    const pre = themeIds && themeIds.length ? themeIds
+      : (Array.isArray(sv.themeIds) ? sv.themeIds.filter(id => theme(id)) : []);
+    const sel = new Set(pre.length ? pre : S.themes.map(t => t.themeId));
+    $('#ss-themes').innerHTML = S.themes.map(t => {
+      const n = activeIds(t).length, r = themeRange(t);
+      return `<label class="ss-theme" data-title="${esc(t.title.toLowerCase())}" style="--c:${esc(t.color)}">
+        <input type="checkbox" value="${esc(t.themeId)}" ${sel.has(t.themeId) ? 'checked' : ''} ${n ? '' : 'disabled'}>
+        <span class="ss-t-title">${esc(t.title || '（無題）')}</span>
+        <span class="ss-t-meta">${n}枚${r ? '　' + esc(r) : ''}</span></label>`;
+    }).join('');
+    $('#ss-filter').value = '';
+    $('#ss-from').value = sv.from || ''; $('#ss-to').value = sv.to || '';
+    $('#ss-nodate').checked = sv.nodate !== false;
+    $('#ss-key').value = sv.key || 'date';
+    ($(`[name=ss-order][value="${sv.order || 'asc'}"]`) || $('[name=ss-order][value=asc]')).checked = true;
+    $('#ss-per').value = sv.per || ''; $('#ss-max').value = sv.max || '';
+    ($(`[name=ss-speed][value="${sv.speed || 'normal'}"]`) || $('[name=ss-speed][value=normal]')).checked = true;
+    $('#ss-fs-start').checked = sv.fs !== false;
+    $('#ss-loop').checked = sv.loop !== false;
+    $('#ss-cap').checked = sv.caption !== false;
+    ssLabels(); ssSummary();
+    if (!ssDlg.open) ssDlg.showModal();
+  }
+  function ssReadOpts() {
+    const num = el => { const v = parseInt($(el).value, 10); return v > 0 ? v : 0; };
+    return {
+      themeIds: $$('#ss-themes input:checked').map(i => i.value),
+      from: $('#ss-from').value, to: $('#ss-to').value,
+      nodate: $('#ss-nodate').checked,
+      key: $('#ss-key').value,
+      order: ($('[name=ss-order]:checked') || {}).value || 'asc',
+      per: num('#ss-per'), max: num('#ss-max'),
+      speed: ($('[name=ss-speed]:checked') || {}).value || 'normal',
+      fs: $('#ss-fs-start').checked, loop: $('#ss-loop').checked, caption: $('#ss-cap').checked,
+    };
+  }
+  function ssLabels() {
+    const L = { date: ['古い順', '新しい順'], title: ['あ→ん（A→Z）', 'ん→あ（Z→A）'], count: ['少ない順', '多い順'] }[$('#ss-key').value];
+    $('[data-lbl=asc]', ssDlg).textContent = '昇順・' + L[0];
+    $('[data-lbl=desc]', ssDlg).textContent = '降順・' + L[1];
+    const period = $('#ss-from').value || $('#ss-to').value;
+    $('#ss-nodate').disabled = !!period;
+  }
+  function ssSummary() {
+    const o = ssReadOpts();
+    const n = buildSlideList(o).length;
+    $('#ss-summary').textContent = o.themeIds.length
+      ? `付箋 ${o.themeIds.length}件・写真 ${n}枚を表示します。` : '付箋を1つ以上選んでください。';
+    $('#ss-start').disabled = !n;
+  }
+  ssDlg.addEventListener('input', e => {
+    if (e.target.id === 'ss-filter') {
+      const q = e.target.value.trim().toLowerCase();
+      $$('.ss-theme', ssDlg).forEach(l => { l.hidden = !!q && !l.dataset.title.includes(q); });
+      return;
+    }
+    ssLabels(); ssSummary();
+  });
+  ssDlg.addEventListener('change', () => { ssLabels(); ssSummary(); });
+  ssDlg.addEventListener('click', e => {
+    const a = e.target.closest('[data-ss-all]');
+    if (a) {
+      $$('.ss-theme', ssDlg).filter(l => !l.hidden).forEach(l => {
+        const i = $('input', l); if (!i.disabled) i.checked = a.dataset.ssAll === 'on';
+      });
+      ssSummary();
+    }
+    if (e.target.id === 'ss-period-clear') { $('#ss-from').value = ''; $('#ss-to').value = ''; ssLabels(); ssSummary(); }
+  });
+  $('form', ssDlg).addEventListener('submit', e => {
+    e.preventDefault();
+    const o = ssReadOpts();
+    if (o.from && o.to && o.from > o.to) return toast('期間の「いつから」と「いつまで」が逆になっています。', 'warn');
+    const list = buildSlideList(o);
+    if (!list.length) return toast('条件に合う写真がありません。', 'warn');
+    ssSave(o);
+    ssDlg.close();
+    startSlideshow(list, o);
+  });
+
+  /* --- 表示する写真の並びを作る --- */
+  function buildSlideList(o) {
+    const period = !!(o.from || o.to);
+    const inRange = p => {
+      const d = dateOf(p);
+      if (!d) return !period && o.nodate;
+      return (!o.from || d >= o.from) && (!o.to || d <= o.to);
+    };
+    const rnd = o.order === 'random';
+    const dir = o.order === 'desc' ? -1 : 1;
+    const byDate = (a, b) => String(a.takenAt || '9').localeCompare(String(b.takenAt || '9')) || String(a.fileId).localeCompare(String(b.fileId));
+    // 付箋ごとに、期間で絞って「1付箋○枚以下」を適用
+    let groups = o.themeIds.map(theme).filter(Boolean).map(t => {
+      let ps = activeIds(t).map(photo).filter(inRange).sort(byDate);
+      if (o.per && ps.length > o.per) ps = rnd ? shuffle([...ps]).slice(0, o.per).sort(byDate) : sampleEven(ps, o.per);
+      return { t, ps };
+    }).filter(g => g.ps.length);
+    let items;
+    if (rnd) {
+      items = shuffle(groups.flatMap(g => g.ps.map(p => ({ p, t: g.t }))));
+    } else if (o.key === 'date') {
+      items = groups.flatMap(g => g.ps.map(p => ({ p, t: g.t }))).sort((a, b) => dir * byDate(a.p, b.p));
+    } else {
+      const cmp = o.key === 'title'
+        ? (a, b) => a.t.title.localeCompare(b.t.title, 'ja', { numeric: true })
+        : (a, b) => a.ps.length - b.ps.length || a.t.title.localeCompare(b.t.title, 'ja');
+      groups.sort((a, b) => dir * cmp(a, b));
+      items = groups.flatMap(g => g.ps.map(p => ({ p, t: g.t })));   // 付箋の中は撮影日の古い順
+    }
+    // 同じ写真が複数の付箋に入っている時は最初の1回だけ
+    const seen = new Set();
+    items = items.filter(x => (seen.has(x.p.fileId) ? false : (seen.add(x.p.fileId), true)));
+    if (o.max && items.length > o.max) items = rnd ? items.slice(0, o.max) : sampleEven(items, o.max);
+    return items;
+  }
+
+  /* --- 画像の先読み（デコードまで済ませて、切り替えを速く） --- */
+  const bigScreen = () => Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1) > 1400;
+  function ssPrepare(i) {
+    const it = SS.list[i];
+    if (!it) return Promise.reject(new Error('none'));
+    const id = it.p.fileId;
+    if (SS.ready.has(id)) return SS.ready.get(id);
+    const pr = loadImg(id, 'mid', i === SS.idx || i === SS.idx + 1).then(url => new Promise(res => {
+      const im = new Image();
+      im.decoding = 'async';
+      im.onload = () => { (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => res(url)); };
+      im.onerror = () => res(url);
+      im.src = url;
+    }));
+    SS.ready.set(id, pr);
+    pr.catch(() => SS.ready.delete(id));
+    // 古い先読みは捨てる（メモリを使いすぎない）
+    if (SS.ready.size > 24) SS.ready.delete(SS.ready.keys().next().value);
+    return pr;
+  }
+  function ssPrefetch() {
+    for (let k = 1; k <= SS_AHEAD; k++) {
+      const n = SS.loop ? (SS.idx + k) % SS.list.length : SS.idx + k;
+      if (SS.list[n]) ssPrepare(n).catch(() => {});
+    }
+    if (SS.list[SS.idx - 1]) ssPrepare(SS.idx - 1).catch(() => {});
+    // 全画面の大きな画面では、高画質版も裏で用意しておき、届いていれば使う
+    if (ssIsFs() && bigScreen()) {
+      [SS.idx, SS.idx + 1].forEach(n => { const it = SS.list[n]; if (it) loadImg(it.p.fileId, 'full').then(u => { it.full = u; }).catch(() => {}); });
+    }
+  }
+
+  /* --- 再生 --- */
+  function startSlideshow(list, o) {
+    SS.list = list; SS.opts = o; SS.idx = -1; SS.seq++;
+    SS.speed = SS_SPEED[o.speed] ? o.speed : 'normal';
+    SS.loop = o.loop; SS.caption = o.caption;
+    ssImgs.forEach(im => { im.classList.remove('on'); im.removeAttribute('src'); });
+    $('#ss-end').hidden = true;
+    const names = uniq(list.map(x => x.t.title));
+    $('#ss-title').textContent = names.length === 1 ? names[0] : `${names[0]} ほか${names.length - 1}件`;
+    ssEl.classList.toggle('no-cap', !SS.caption);
+    ssSpeedUi();
+    SS.fromViewer = !viewer.hidden;
+    if (SS.fromViewer) { stopMode(); V.session++; }   // 下のビューワーの自動再生は止めておく
+    ssEl.hidden = false;
+    document.body.classList.add('lock', 'ss-open');
+    if (o.fs) ssEnterFs();
+    document.dispatchEvent(new Event('omoide:cinema-start'));   // 設定に応じて BGM も流す（bgm.js）
+    SS.playing = true; ssPlayUi();
+    ssShow(0);
+    ssPoke();
+  }
+  function ssStop() {
+    clearTimeout(SS.timer); SS.timer = 0; SS.seq++;
+    $('#ss-prog').style.transition = 'none'; $('#ss-prog').style.width = '0';
+  }
+  function closeSlideshow() {
+    if (ssEl.hidden) return;
+    ssStop();
+    SS.playing = false;
+    if (ssIsFs()) ssExitFs();
+    ssEl.classList.remove('pseudo-fs', 'fs', 'idle');
+    ssEl.hidden = true;
+    document.body.classList.remove('ss-open');
+    SS.ready.clear();
+    ssImgs.forEach(im => im.removeAttribute('src'));
+    if (viewer.hidden) document.body.classList.remove('lock');
+    else if (SS.fromViewer) setMode(V.mode);
+    SS.fromViewer = false;
+  }
+  async function ssShow(i) {
+    const n = SS.list.length;
+    if (!n) return;
+    if (i >= n) {
+      if (!SS.loop) { ssFinish(); return; }
+      if (SS.opts && SS.opts.order === 'random') SS.list = shuffle(SS.list);
+      i = 0;
+    }
+    if (i < 0) i = SS.loop ? n - 1 : 0;
+    clearTimeout(SS.timer);
+    const seq = ++SS.seq;
+    SS.idx = i;
+    $('#ss-end').hidden = true;
+    $('#ss-count').textContent = `${i + 1} / ${n}`;
+    const it = SS.list[i];
+    const slow = setTimeout(() => { if (seq === SS.seq) $('#ss-loading').hidden = false; }, 350);
+    let url;
+    try { url = await ssPrepare(i); } catch (_) { url = null; }
+    clearTimeout(slow);
+    if (seq !== SS.seq || ssEl.hidden) return;
+    $('#ss-loading').hidden = true;
+    if (!url) { SS.timer = setTimeout(() => ssShow(SS.idx + 1), 300); return; }   // 読めない写真は飛ばす
+    const back = ssImgs[1 - SS.front], front = ssImgs[SS.front];
+    back.src = (ssIsFs() && it.full) || url;
+    back.style.setProperty('--fade', SS_FADE[SS.speed] + 'ms');
+    front.style.setProperty('--fade', SS_FADE[SS.speed] + 'ms');
+    back.classList.remove('kb'); void back.offsetWidth;
+    if (!reduceMotion) { back.style.setProperty('--kb', SS_SPEED[SS.speed] + SS_FADE[SS.speed] + 'ms'); back.classList.add('kb'); }
+    back.classList.add('on'); front.classList.remove('on');
+    SS.front = 1 - SS.front;
+    $('.ss-c-theme', ssEl).textContent = it.t.title || '';
+    $('.ss-c-date', ssEl).textContent = fmtDate(it.p.takenAt) || '';
+    $('.ss-c-place', ssEl).textContent = it.p.place || '';
+    ssPrefetch();
+    ssSchedule();
+  }
+  function ssSchedule() {
+    clearTimeout(SS.timer);
+    const bar = $('#ss-prog');
+    bar.style.transition = 'none'; bar.style.width = '0';
+    if (!SS.playing) return;
+    const ms = SS_SPEED[SS.speed];
+    void bar.offsetWidth;
+    bar.style.transition = `width ${ms}ms linear`; bar.style.width = '100%';
+    const seq = SS.seq;
+    SS.timer = setTimeout(() => { if (seq === SS.seq && SS.playing) ssShow(SS.idx + 1); }, ms);
+  }
+  function ssFinish() {
+    SS.playing = false; ssPlayUi();
+    $('#ss-end').hidden = false;
+    $('#ss-prog').style.transition = 'none'; $('#ss-prog').style.width = '0';
+    ssEl.classList.remove('idle');
+  }
+  function ssPlayUi() {
+    const b = $('#ss-play');
+    b.textContent = SS.playing ? '⏸' : '▶';
+    b.setAttribute('aria-label', SS.playing ? '一時停止' : '再生');
+  }
+  function ssSpeedUi() { $$('[data-speed]', ssEl).forEach(b => b.setAttribute('aria-checked', String(b.dataset.speed === SS.speed))); }
+  function ssToggle() {
+    if (!$('#ss-end').hidden) { ssShow(0); SS.playing = true; ssPlayUi(); return; }
+    SS.playing = !SS.playing; ssPlayUi();
+    if (SS.playing) ssSchedule(); else { clearTimeout(SS.timer); $('#ss-prog').style.transition = 'none'; $('#ss-prog').style.width = '0'; }
+  }
+  const ssStep = d => { ssShow(SS.idx + d); };
+
+  /* --- 全画面 --- */
+  const ssIsFs = () => (document.fullscreenElement || document.webkitFullscreenElement) === ssEl || ssEl.classList.contains('pseudo-fs');
+  function ssEnterFs() {
+    const req = ssEl.requestFullscreen || ssEl.webkitRequestFullscreen;
+    if (req) {
+      try {
+        const r = req.call(ssEl);
+        if (r && r.catch) r.catch(() => ssEl.classList.add('pseudo-fs', 'fs'));
+        return;
+      } catch (_) { /* 下の簡易全画面へ */ }
+    }
+    ssEl.classList.add('pseudo-fs', 'fs');   // iPhone など、要素の全画面ができない時は画面いっぱい表示
+    ssFsUi();
+  }
+  function ssExitFs() {
+    if (ssEl.classList.contains('pseudo-fs')) { ssEl.classList.remove('pseudo-fs', 'fs'); ssFsUi(); return; }
+    const ex = document.exitFullscreen || document.webkitExitFullscreen;
+    if (ex) { try { const r = ex.call(document); if (r && r.catch) r.catch(() => {}); } catch (_) { /* noop */ } }
+  }
+  function ssFsUi() {
+    const on = ssIsFs();
+    ssEl.classList.toggle('fs', on);
+    $('#ss-fs').textContent = on ? '⛶ 全画面を終了' : '⛶ 全画面';
+    $('#ss-fs').setAttribute('aria-label', on ? '全画面を終了' : '全画面');
+    ssPoke();
+  }
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, () => {
+    if (!ssEl.hidden) { ssFsUi(); if (ssIsFs()) ssPrefetch(); }
+  }));
+
+  /* --- 操作が無い時はボタンを隠す（全画面時） --- */
+  function ssPoke() {
+    ssEl.classList.remove('idle');
+    clearTimeout(SS.idleTimer);
+    if (ssEl.classList.contains('fs')) SS.idleTimer = setTimeout(() => { if (SS.playing) ssEl.classList.add('idle'); }, 2600);
+  }
+  ssEl.addEventListener('pointermove', ssPoke);
+  ssEl.addEventListener('keydown', ssPoke);
+
+  /* --- ボタン・キー・スワイプ --- */
+  $('#ss-close').addEventListener('click', closeSlideshow);
+  $('#ss-play').addEventListener('click', ssToggle);
+  $('#ss-prev').addEventListener('click', () => ssStep(-1));
+  $('#ss-next').addEventListener('click', () => ssStep(1));
+  $('#ss-again').addEventListener('click', () => { SS.playing = true; ssPlayUi(); ssShow(0); });
+  $('#ss-fs').addEventListener('click', () => (ssIsFs() ? ssExitFs() : ssEnterFs()));
+  $('#ss-setting').addEventListener('click', () => {
+    const ids = SS.opts ? SS.opts.themeIds : [];
+    SS.playing = false; ssPlayUi(); ssStop();
+    if (ssIsFs()) ssExitFs();
+    closeSlideshow();
+    openSlideDialog(ids);
+  });
+  $$('[data-speed]', ssEl).forEach(b => b.addEventListener('click', () => {
+    SS.speed = b.dataset.speed; ssSpeedUi(); ssSave({ speed: SS.speed });
+    if (SS.playing) ssSchedule();
+  }));
+  let ssTouch = null;
+  const ssStage = $('#ss-stage');
+  ssStage.addEventListener('pointerdown', e => { ssTouch = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+  ssStage.addEventListener('pointerup', e => {
+    if (!ssTouch || e.target.closest('button')) { ssTouch = null; return; }
+    const dx = e.clientX - ssTouch.x, dy = e.clientY - ssTouch.y;
+    ssTouch = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { ssStep(dx < 0 ? 1 : -1); return; }
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+      // タップ：隠れていたボタンを出す／出ていれば一時停止・再開
+      if (ssEl.classList.contains('idle')) ssPoke(); else ssToggle();
+    }
+  });
+  ssStage.addEventListener('dblclick', () => (ssIsFs() ? ssExitFs() : ssEnterFs()));
+  window.addEventListener('keydown', e => {
+    if (ssEl.hidden || document.querySelector('dialog[open]')) return;
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+    const k = e.key;
+    if (k === 'Escape') {
+      e.stopPropagation();
+      if (ssIsFs()) ssExitFs(); else closeSlideshow();
+      return;
+    }
+    if (k === ' ' || k === 'k') { e.preventDefault(); e.stopPropagation(); ssToggle(); }
+    else if (k === 'ArrowRight') { e.stopPropagation(); ssStep(1); }
+    else if (k === 'ArrowLeft') { e.stopPropagation(); ssStep(-1); }
+    else if (k === 'f' || k === 'F') { e.stopPropagation(); ssIsFs() ? ssExitFs() : ssEnterFs(); }
+    else if (k === '1' || k === '2' || k === '3') { e.stopPropagation(); $$('[data-speed]', ssEl)[Number(k) - 1].click(); }
+    ssPoke();
+  }, true);
+  document.addEventListener('visibilitychange', () => {
+    if (ssEl.hidden) return;
+    if (document.hidden) { clearTimeout(SS.timer); } else if (SS.playing) ssSchedule();
+  });
+
+  /* --- 入口 --- */
+  $('#btn-slide').addEventListener('click', () => openSlideDialog());
+  $('#v-slide').addEventListener('click', () => { if (V.theme) openSlideDialog([V.theme.themeId]); });
+
   /* bgm.js など、別ファイルの機能から使う窓口 */
   window.OmoideApp = { api, toast, esc, busy, loggedIn: () => !!(S.token && S.user && !S.user.isFirstLogin) };
 
