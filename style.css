@@ -115,6 +115,8 @@ textarea { resize: vertical; }
 .temp-box { display: flex; align-items: center; gap: 10px; background: #fff; padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; }
 .temp-box span { font-size: .8rem; color: var(--ink-soft); }
 .temp-box code { font-size: 1.15rem; font-weight: 700; letter-spacing: .06em; flex: 1; }
+.card-version { margin: 16px 0 0; text-align: right; font-size: .8rem; color: var(--ink-soft); letter-spacing: .03em; }
+.acc-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .auth-foot { display: flex; gap: 18px; align-items: center; color: var(--ink-soft); font-size: .82rem; margin-top: auto; }
 
 /* ---------- メイン ---------- */

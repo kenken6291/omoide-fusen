@@ -403,6 +403,38 @@
     finally { btn.disabled = false; }
   }));
 
+  /* ---------- パスワード変更（ログイン後いつでも） ---------- */
+  const pwDlg = $('#dlg-password');
+  function openPasswordDialog() {
+    if (!(S.token && S.user && !S.user.isFirstLogin)) return;
+    const f = pwDlg.querySelector('form');
+    f.reset();
+    f.querySelectorAll('.pw input').forEach(i => { i.type = 'password'; });
+    f.querySelectorAll('.eye').forEach(b => { b.innerHTML = EYE; b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', 'パスワードを表示'); });
+    if (!pwDlg.open) pwDlg.showModal();
+    f.elements.namedItem('currentPassword').focus();
+  }
+  $('#btn-open-password').addEventListener('click', openPasswordDialog);
+  pwDlg.querySelector('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector('[type=submit]');
+    const cur = f.elements.namedItem('currentPassword').value, nw = f.elements.namedItem('newPassword').value, cf = f.elements.namedItem('confirmPassword').value;
+    try {
+      if (!cur) throw new Error('現在のパスワードを入力してください。');
+      if (nw !== cf) throw new Error('確認用のパスワードが一致しません。');
+      if (!/^(?=.*[A-Za-z])(?=.*\d).{8,64}$/.test(nw)) throw new Error('新しいパスワードは8文字以上で、英字と数字を両方含めてください。');
+      if (nw === cur) throw new Error('現在のパスワードとは別のパスワードにしてください。');
+      btn.disabled = true;
+      try { await api('changePassword', { currentPassword: cur, newPassword: nw }); }
+      catch (err) { throw new Error(String(err.message || '').replace('現在のパスワード（仮パスワード）', '現在のパスワード')); }
+      f.reset();
+      pwDlg.close();
+      toast('パスワードを変更しました。次回から新しいパスワードでログインしてください。');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally { btn.disabled = false; }
+  });
+
   async function logout() {
     try { await api('logout'); } catch (_) { /* 期限切れでも続行 */ }
     clearSession();

@@ -13,7 +13,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%93%8C%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.11.0">
+<link rel="stylesheet" href="style.css?v=1.12.0">
 </head>
 <body>
 
@@ -38,6 +38,7 @@
       <button type="button" class="link" data-go="register">新規登録</button>
       <button type="button" class="link" data-go="forgot">パスワードを忘れた</button>
     </p>
+    <p class="card-version">バージョン v<span class="ver"></span></p>
   </section>
 
   <section class="sticky auth-card" data-panel="register" style="--c:#A9E3F2" hidden>
@@ -542,7 +543,10 @@
       </section>
       <section class="set-sec account">
         <p><strong id="acc-name"></strong><br><span class="muted" id="acc-email"></span></p>
-        <button type="button" class="btn small" data-action="logout">ログアウト</button>
+        <div class="acc-actions">
+          <button type="button" class="btn small" id="btn-open-password">パスワードを変更</button>
+          <button type="button" class="btn small" data-action="logout">ログアウト</button>
+        </div>
       </section>
     </div>
 
@@ -596,6 +600,23 @@
       <span class="spacer"></span>
       <button type="button" class="btn" id="pub-close">閉じる</button>
       <button type="submit" class="btn primary" id="pub-save" disabled>変更を保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-password" class="dlg">
+  <form novalidate>
+    <h2>パスワードを変更</h2>
+    <p class="muted small">新しいパスワードは8文字以上で、英字と数字を両方含めてください。</p>
+    <label class="field"><span>現在のパスワード</span>
+      <span class="pw"><input type="password" name="currentPassword" autocomplete="current-password" required><button type="button" class="eye" aria-label="パスワードを表示" aria-pressed="false"></button></span></label>
+    <label class="field"><span>新しいパスワード</span>
+      <span class="pw"><input type="password" name="newPassword" autocomplete="new-password" minlength="8" required><button type="button" class="eye" aria-label="パスワードを表示" aria-pressed="false"></button></span></label>
+    <label class="field"><span>新しいパスワード（確認）</span>
+      <span class="pw"><input type="password" name="confirmPassword" autocomplete="new-password" minlength="8" required><button type="button" class="eye" aria-label="パスワードを表示" aria-pressed="false"></button></span></label>
+    <div class="dlg-actions">
+      <button type="button" class="btn" data-close>キャンセル</button>
+      <button type="submit" class="btn primary">変更する</button>
     </div>
   </form>
 </dialog>
@@ -829,8 +850,8 @@
 <div id="busy" class="busy" hidden><div class="busy-card"><span class="spinner" aria-hidden="true"></span><p id="busy-msg"></p></div></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="config.js?v=1.11.0"></script>
-<script src="app.js?v=1.11.0"></script>
-<script src="bgm.js?v=1.11.0"></script>
+<script src="config.js?v=1.12.0"></script>
+<script src="app.js?v=1.12.0"></script>
+<script src="bgm.js?v=1.12.0"></script>
 </body>
 </html>
