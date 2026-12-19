@@ -29,7 +29,7 @@
   const RO_ACTIONS = new Set(['bootstrap', 'getImages', 'listComments', 'tts']);
   /** 閲覧中でも自分のアカウントに対して行う操作 */
   const ACCOUNT_ACTIONS = new Set(['logout', 'listShares', 'addShare', 'removeShare', 'usage', 'me', 'changePassword', 'openLink',
-    'listMusic', 'saveMusic', 'deleteMusic', 'reorderMusic']);  // BGM は自分のリスト（閲覧中のボードに関係なく使える）
+    'listMusic', 'saveMusic', 'deleteMusic', 'reorderMusic', 'listDriveTracks', 'getDriveAudio']);  // BGM は自分のリスト（閲覧中のボードに関係なく使える）
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const S = {

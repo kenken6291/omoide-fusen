@@ -13,7 +13,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%93%8C%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.12.0">
+<link rel="stylesheet" href="style.css?v=1.13.0">
 </head>
 <body>
 
@@ -644,7 +644,7 @@
 </dialog>
 
 
-<!-- ===================== BGM（v1.10.0） ===================== -->
+<!-- ===================== BGM（v1.10.0／ドライブのフォルダ v1.13.0） ===================== -->
 <dialog id="dlg-bgm" class="dlg wide">
   <form>
     <h2>BGM（バックミュージック）</h2>
@@ -657,6 +657,7 @@
       <summary>曲を登録する</summary>
       <div class="bgm-src" role="radiogroup" aria-label="曲の種類">
         <label><input type="radio" name="bgmSrc" value="youtube" checked><span>YouTube・YouTube Music</span></label>
+        <label><input type="radio" name="bgmSrc" value="drive"><span>Googleドライブのフォルダ</span></label>
         <label><input type="radio" name="bgmSrc" value="url"><span>音声ファイルのURL</span></label>
         <label><input type="radio" name="bgmSrc" value="local"><span>この端末の音声ファイル</span></label>
       </div>
@@ -678,6 +679,18 @@
             <button type="button" class="btn small" data-find="yt">YouTubeで探す</button>
             <button type="button" class="btn small" data-find="ytm">YouTube Musicで探す</button>
           </div>
+        </div>
+      </div>
+
+      <div data-src="drive" hidden>
+        <label class="field"><span>Googleドライブのフォルダのリンク</span>
+          <span class="row"><input id="bgm-drive-url" type="url" inputmode="url" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off">
+          <button type="button" class="btn small" id="bgm-drive-paste">貼り付け</button></span></label>
+        <div id="bgm-drive-preview" class="bgm-preview" hidden></div>
+        <div class="bgm-find">
+          <p class="muted small">ドライブで曲を入れたフォルダの「︙」→「共有」→「リンクをコピー」で取得して、上に貼り付けてください。フォルダの中の音声ファイル（mp3・m4a・wav・ogg・flac など）を名前の順に流します（下のフォルダも2階層まで。1フォルダ500曲・1曲80MBまで）。</p>
+          <p class="muted small">使えるのは、登録したメールアドレスのGoogleアカウントが持っている（または共有されている）フォルダです。「リンクを知っている全員」に公開しなくても流せます。ほかの端末でも流せ、一度流した曲はこの端末に保存されて次からすぐ始まります。</p>
+          <div class="row wrap"><button type="button" class="btn small" id="bgm-drive-open">Googleドライブを開く</button></div>
         </div>
       </div>
 
@@ -850,8 +863,8 @@
 <div id="busy" class="busy" hidden><div class="busy-card"><span class="spinner" aria-hidden="true"></span><p id="busy-msg"></p></div></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="config.js?v=1.12.0"></script>
-<script src="app.js?v=1.12.0"></script>
-<script src="bgm.js?v=1.12.0"></script>
+<script src="config.js?v=1.13.0"></script>
+<script src="app.js?v=1.13.0"></script>
+<script src="bgm.js?v=1.13.0"></script>
 </body>
 </html>

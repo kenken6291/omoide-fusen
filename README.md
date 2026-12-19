@@ -1,6 +1,18 @@
-# おもいで付箋ボード（omoide-fusen） v1.12.0
+# おもいで付箋ボード（omoide-fusen） v1.13.0
 
 Googleドライブの写真をテーマごとに仮想ホワイトボード上の付箋へまとめ、ランダム・アルバム・走馬灯の3つのモードで振り返る Web アプリです。
+
+## v1.13.0 の変更点（BGM に Googleドライブのフォルダ）
+
+- BGM の「曲を登録する」に **Googleドライブのフォルダ** を追加。フォルダのリンク（`https://drive.google.com/drive/folders/…`）を貼るだけで、中の音声ファイル（mp3・m4a・wav・ogg・flac など）を名前の順に流します
+  - 下のフォルダも2階層まで読みます（1フォルダ500曲・1曲80MBまで）。音声ファイル1つのリンクも登録できます
+  - 「リンクを知っている全員」に公開しなくても流せます（音声は GAS 経由で4MBずつ受け取ります）
+  - 使えるのは、登録したメールアドレスのアカウントが所有・共有されているフォルダ（写真フォルダと同じ決まり）。管理者のアカウントから見えない時は、フォルダを管理者と共有（閲覧者で可）してください
+  - 一度流した曲はこの端末（IndexedDB）に保存し、2回目からはすぐ始まります（合計400MB・80曲まで、古いものから消えます）。次の曲は先に受け取っておきます
+  - プレーヤーには「曲名（フォルダ名 3/12）」と表示。⏮⏭ はフォルダの中の前後の曲へ、🔀 シャッフルはフォルダの中もシャッフル
+  - 一覧の「更新」ボタンで、フォルダに曲を足した・消した後に読み直せます
+- GAS（Code.gs）を更新：`listDriveTracks / getDriveAudio` を追加、`saveMusic` が `kind: drive` に対応。シート `Music` に列 `driveId, driveType` が自動で追加されます
+- **Code.gs を差し替えて「デプロイを管理 > 編集 > 新バージョン」で再デプロイしてください**（権限の追加承認はありません）
 
 ## v1.12.0 の変更点（パスワード変更・バージョン表示）
 
@@ -137,7 +149,7 @@ omoide-fusen/
 | Photos | fileId, email, fileName, mimeType, takenAt, lat, lng, place, tags(JSON), mood, scene, description, status(pending/done/error), analyzedAt, addedAt |
 | Themes | themeId, email, title, color, x, y, photoIds(JSON), coverFileId, narration(JSON), earthVideoUrl, createdAt, updatedAt, **excludedIds(JSON)** |
 | Comments | commentId, email, fileId, text, type(manual/ai), createdAt |
-| **Music**（v1.10.0） | musicId, email, title, kind(youtube/url), url, videoId, listId, sort, createdAt, updatedAt |
+| **Music**（v1.10.0） | musicId, email, title, kind(youtube/url/drive), url, videoId, listId, sort, createdAt, updatedAt, driveId, driveType（v1.13.0） |
 | **Shares** | ownerEmail, viewerEmail, createdAt, **enabled（TRUE＝公開中／FALSE＝停止中）, allThemes（TRUE＝すべての付箋）, themeIds(JSON：公開する付箋), groupName（家族/友人/その他）, updatedAt** |
 
 AI の利用回数は、スクリプトプロパティ `u:YYYY-MM-DD` に日別で記録しています（14日より古いものは自動削除）。

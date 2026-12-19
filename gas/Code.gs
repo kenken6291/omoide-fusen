@@ -1,6 +1,6 @@
 /**
  * おもいで付箋ボード (omoide-fusen) — Google Apps Script バックエンド
- * Version 1.10.0
+ * Version 1.13.0
  *
  * ── スクリプトプロパティ ──────────────────────────────
  *   GEMINI_API_KEY          (必須) Google AI Studio の API キー
@@ -26,7 +26,7 @@
  *   ※ コードを変更したら「デプロイを管理 > 編集 > 新バージョン」で再デプロイ
  */
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.13.0';
 
 const DEF = {
   users:    { name: 'Users',    cols: ['email', 'nickname', 'passwordHash', 'salt', 'isFirstLogin', 'failCount', 'lockedUntil', 'folderId', 'homeFolderId', 'createdAt', 'lastLoginAt'] },
@@ -36,8 +36,9 @@ const DEF = {
   comments: { name: 'Comments', cols: ['commentId', 'email', 'fileId', 'text', 'type', 'createdAt'] },
   // v1.8.0: enabled（公開中/停止中）・allThemes（すべての付箋）・themeIds（公開する付箋）・groupName（家族/友人/その他）を追加
   shares:   { name: 'Shares',   cols: ['ownerEmail', 'viewerEmail', 'createdAt', 'enabled', 'allThemes', 'themeIds', 'groupName', 'updatedAt'] },
-  // v1.10.0: BGM（バックミュージック）の曲リスト。kind = youtube / url
-  music:    { name: 'Music',    cols: ['musicId', 'email', 'title', 'kind', 'url', 'videoId', 'listId', 'sort', 'createdAt', 'updatedAt'] },
+  // v1.10.0: BGM（バックミュージック）の曲リスト。kind = youtube / url / drive
+  // v1.13.0: driveId（Googleドライブのフォルダ／ファイルのID）・driveType（folder / file）を追加
+  music:    { name: 'Music',    cols: ['musicId', 'email', 'title', 'kind', 'url', 'videoId', 'listId', 'sort', 'createdAt', 'updatedAt', 'driveId', 'driveType'] },
 };
 
 const SESSION_DAYS = 30;
@@ -49,6 +50,10 @@ const SCAN_MAX_FILES = 4000;   // 1回の読み込みで扱う画像の上限
 const MAX_SHARES = 50;         // 公開できる相手の上限
 const SHARE_GROUPS = ['家族', '友人', 'その他'];
 const MAX_MUSIC = 200;         // BGMに登録できる曲の上限（1人あたり）
+const DRIVE_MUSIC_DEPTH = 2;   // v1.13.0: BGM用ドライブフォルダの、何階層下のフォルダまで読むか
+const DRIVE_MUSIC_MAX = 500;   // v1.13.0: 1つのフォルダから読む曲の上限
+const DRIVE_AUDIO_MAX_MB = 80; // v1.13.0: 1曲の大きさの上限（MB）
+const DRIVE_CHUNK = 4 * 1024 * 1024; // v1.13.0: 1回で送る音声の大きさ（4MB → 約5.3MBの文字列）
 
 /** 閲覧のみ許可された会員が使える操作 */
 const READONLY_ACTIONS = ['bootstrap', 'getImages', 'listComments', 'tts', 'listThemes', 'listPhotos', 'getImage'];
@@ -190,6 +195,8 @@ const PRIVATE_ACTIONS = {
   saveMusic: saveMusic_,
   deleteMusic: deleteMusic_,
   reorderMusic: reorderMusic_,
+  listDriveTracks: listDriveTracks_,   // v1.13.0: ドライブのフォルダの曲一覧
+  getDriveAudio: getDriveAudio_,       // v1.13.0: ドライブの曲を少しずつ受け取る
   // Excel
   importData: importData_,
   // 旧バージョン（v1.0.x）の画面が残っていても動くように残している互換用の操作
@@ -2008,6 +2015,7 @@ function musicPub_(r) {
     musicId: String(r.musicId), title: String(r.title || ''), kind: String(r.kind || 'youtube'),
     url: String(r.url || ''), videoId: String(r.videoId || ''), listId: String(r.listId || ''),
     sort: num_(r.sort) || 0, createdAt: r.createdAt || '',
+    driveId: String(r.driveId || ''), driveType: String(r.driveType || ''),
   };
 }
 function myMusic_(email) {
@@ -2039,9 +2047,13 @@ function youTubeTitle_(url) {
 }
 function saveMusic_(req, u) {
   const it = req.item || {};
-  const kind = it.kind === 'url' ? 'url' : 'youtube';
-  const url = String(it.url || '').trim().slice(0, 1000);
-  if (!/^https?:\/\//i.test(url)) throw err_('URL は https:// から始まる形で入力してください。');
+  const kind = it.kind === 'url' ? 'url' : it.kind === 'drive' ? 'drive' : 'youtube';
+  let url = String(it.url || '').trim().slice(0, 1000);
+  let driveId = '', driveType = '', driveTitle = '';
+  if (kind === 'drive') {
+    const d = driveMusicTarget_(url, u);
+    driveId = d.id; driveType = d.type; driveTitle = d.name; url = d.url;
+  } else if (!/^https?:\/\//i.test(url)) throw err_('URL は https:// から始まる形で入力してください。');
   let videoId = '', listId = '';
   if (kind === 'youtube') {
     if (!/(youtube\.com|youtu\.be)\//i.test(url)) throw err_('YouTube または YouTube Music のリンクを入力してください。');
@@ -2055,6 +2067,7 @@ function saveMusic_(req, u) {
     title = youTubeTitle_(videoId ? 'https://www.youtube.com/watch?v=' + videoId : 'https://www.youtube.com/playlist?list=' + listId);
     if (title && !videoId && listId) title = '［プレイリスト］' + title;
   }
+  if (!title && kind === 'drive') title = driveTitle || (driveType === 'folder' ? 'ドライブのフォルダ' : 'ドライブの曲');
   if (!title) title = kind === 'youtube' ? (videoId ? 'YouTube の曲' : 'YouTube のプレイリスト') : decodeURIComponent((url.split('?')[0].split('/').pop() || '音声ファイル')).slice(0, 120);
   return withLock_(() => {
     const mine = myMusic_(u.email);
@@ -2063,12 +2076,12 @@ function saveMusic_(req, u) {
     if (id) {
       const r = mine.find(x => String(x.musicId) === id);
       if (!r) throw err_('この曲は見つかりません（削除された可能性があります）。');
-      patch_(DEF.music, r._row, { title: title, kind: kind, url: url, videoId: videoId, listId: listId, updatedAt: now });
+      patch_(DEF.music, r._row, { title: title, kind: kind, url: url, videoId: videoId, listId: listId, driveId: driveId, driveType: driveType, updatedAt: now });
     } else {
       if (mine.length >= MAX_MUSIC) throw err_('登録できる曲は ' + MAX_MUSIC + ' 曲までです。使わない曲を削除してください。');
       const maxSort = mine.reduce((a, r) => Math.max(a, num_(r.sort) || 0), 0);
       insert_(DEF.music, { musicId: 'm' + Utilities.getUuid().replace(/-/g, '').slice(0, 12), email: u.email, title: title, kind: kind, url: url,
-        videoId: videoId, listId: listId, sort: maxSort + 1, createdAt: now, updatedAt: now });
+        videoId: videoId, listId: listId, sort: maxSort + 1, createdAt: now, updatedAt: now, driveId: driveId, driveType: driveType });
     }
     return { music: myMusic_(u.email).map(musicPub_) };
   });
@@ -2093,6 +2106,165 @@ function reorderMusic_(req, u) {
     patchMany_(DEF.music, ups);
     return { music: myMusic_(u.email).map(musicPub_) };
   });
+}
+
+/* ----------------------------------------------------------------
+ * BGM：Googleドライブのフォルダ（v1.13.0）
+ *   フォルダ（またはファイル）のリンクを登録すると、その中の音声ファイルを順に流す。
+ *   音声はGAS経由で少しずつ受け取るので、「リンクを知っている全員」に公開しなくてよい。
+ *   使えるのは、登録したメールアドレスのアカウントが所有・共有されているフォルダだけ（写真フォルダと同じ決まり）。
+ * ---------------------------------------------------------------- */
+const AUDIO_EXT_RE = /\.(mp3|m4a|aac|wav|wave|ogg|oga|opus|flac|weba|webm|mp4a|aif|aiff)$/i;
+function isAudioFile_(name, mime) {
+  mime = String(mime || '');
+  if (/^audio\//i.test(mime)) return true;
+  return AUDIO_EXT_RE.test(String(name || ''));
+}
+/** リンク（またはID）からドライブのフォルダ／ファイルを調べる */
+function driveMusicTarget_(raw, u) {
+  raw = String(raw || '').trim();
+  const m = raw.match(/folders\/([\w-]{10,})/) || raw.match(/file\/d\/([\w-]{10,})/) ||
+            raw.match(/[?&]id=([\w-]{10,})/) || raw.match(/^([\w-]{10,})$/);
+  if (!m) throw err_('Googleドライブのフォルダのリンク（https://drive.google.com/drive/folders/…）を入力してください。');
+  const id = m[1];
+  let f = null, type = '';
+  try {
+    const x = DriveApp.getFileById(id);   // フォルダも File として取れる（種類で見分ける）
+    if (x.getMimeType() === 'application/vnd.google-apps.folder') { f = DriveApp.getFolderById(id); type = 'folder'; }
+    else { f = x; type = 'file'; }
+    f.getName();
+  } catch (e) {
+    try { f = DriveApp.getFolderById(id); f.getName(); type = 'folder'; } catch (e2) { f = null; }
+  }
+  if (!f) throw err_('このフォルダにアクセスできません。フォルダをアプリ管理者のGoogleアカウントと共有してください（閲覧者で可）。');
+  if (!canUseFolder_(f, u) && !isInHome_(f, u)) {
+    throw err_('このフォルダは、登録したメールアドレスのアカウントが所有または共有されているものだけ使えます。');
+  }
+  if (type === 'file' && !isAudioFile_(f.getName(), f.getMimeType())) {
+    throw err_('このファイルは音声ファイルではないようです（mp3・m4a・wav・ogg・flac などが使えます）。');
+  }
+  if (type === 'folder') {
+    const tr = scanDriveAudio_(id);
+    if (!tr.length) throw err_('このフォルダ（とその下のフォルダ）に音声ファイルが見つかりませんでした。mp3・m4a・wav・ogg・flac などを入れてください。');
+  }
+  return { id: id, type: type, name: String(f.getName() || '').slice(0, 100), url: f.getUrl() };
+}
+/** 自分の写真フォルダ（ホーム）の中にあるか（ホームは管理者が作るので、持ち主が本人ではない） */
+function isInHome_(f, u) {
+  if (!u.homeFolderId) return false;
+  try {
+    if (f.getId() === u.homeFolderId) return true;
+    let level = [f];
+    for (let d = 0; d < 4 && level.length; d++) {
+      const nextLevel = [];
+      for (let i = 0; i < level.length; i++) {
+        const ps = level[i].getParents();
+        while (ps.hasNext()) {
+          const p = ps.next();
+          if (p.getId() === u.homeFolderId) return true;
+          nextLevel.push(p);
+        }
+      }
+      level = nextLevel;
+    }
+  } catch (e) { /* noop */ }
+  return false;
+}
+/** フォルダの中の音声ファイルを集める（サブフォルダも DRIVE_MUSIC_DEPTH 階層まで）。並びは「フォルダ名/ファイル名」順 */
+function scanDriveAudio_(folderId) {
+  const out = [];
+  const walk = (folder, path, depth) => {
+    const files = folder.getFiles();
+    while (files.hasNext() && out.length < DRIVE_MUSIC_MAX) {
+      const f = files.next();
+      const name = f.getName(), mime = f.getMimeType();
+      if (!isAudioFile_(name, mime)) continue;
+      out.push({
+        fileId: f.getId(), title: name.replace(/\.[^.]+$/, ''), name: name, path: path,
+        mimeType: mime, size: f.getSize(), updated: f.getLastUpdated().getTime(),
+      });
+    }
+    if (depth >= DRIVE_MUSIC_DEPTH) return;
+    const subs = [];
+    const it = folder.getFolders();
+    while (it.hasNext()) subs.push(it.next());
+    subs.sort((a, b) => a.getName().localeCompare(b.getName(), 'ja', { numeric: true }));
+    subs.forEach(s => { if (out.length < DRIVE_MUSIC_MAX) walk(s, (path ? path + '/' : '') + s.getName(), depth + 1); });
+  };
+  walk(DriveApp.getFolderById(folderId), '', 0);
+  const key = t => (t.path ? t.path + '/' : '') + t.name;
+  out.sort((a, b) => {
+    if (a.path !== b.path) return a.path === '' ? -1 : b.path === '' ? 1 : a.path.localeCompare(b.path, 'ja', { numeric: true });
+    return key(a).localeCompare(key(b), 'ja', { numeric: true });
+  });
+  return out;
+}
+function driveItem_(u, musicId) {
+  const r = myMusic_(u.email).find(x => String(x.musicId) === String(musicId || ''));
+  if (!r || String(r.kind) !== 'drive' || !r.driveId) throw err_('この曲（フォルダ）は見つかりません。BGMの一覧を開き直してください。');
+  return r;
+}
+/** 曲の一覧（10分キャッシュ。refresh:true で読み直し） */
+function driveTracks_(r, refresh) {
+  const cache = CacheService.getScriptCache();
+  const ck = 'bgmdrv:' + r.driveId;
+  if (!refresh) {
+    const c = cache.get(ck);
+    if (c) { try { return JSON.parse(c); } catch (e) { /* noop */ } }
+  }
+  let tracks;
+  if (String(r.driveType) === 'file') {
+    let f;
+    try { f = DriveApp.getFileById(r.driveId); } catch (e) { throw err_('ドライブの音声ファイルにアクセスできません（削除・共有の解除の可能性）。'); }
+    tracks = [{ fileId: f.getId(), title: f.getName().replace(/\.[^.]+$/, ''), name: f.getName(), path: '',
+      mimeType: f.getMimeType(), size: f.getSize(), updated: f.getLastUpdated().getTime() }];
+  } else {
+    try { tracks = scanDriveAudio_(r.driveId); }
+    catch (e) { throw err_('ドライブのフォルダにアクセスできません（削除・共有の解除の可能性）。'); }
+  }
+  try { const s = JSON.stringify(tracks); if (s.length < 95000) cache.put(ck, s, 600); } catch (e) { /* noop */ }
+  return tracks;
+}
+function listDriveTracks_(req, u) {
+  const r = driveItem_(u, req.musicId);
+  const tracks = driveTracks_(r, !!req.refresh);
+  return { musicId: String(r.musicId), tracks: tracks.map(t => ({
+    fileId: t.fileId, title: t.title, path: t.path, mimeType: t.mimeType, size: t.size, updated: t.updated,
+  })) };
+}
+/** 音声を DRIVE_CHUNK ずつ base64 で返す（offset から） */
+function getDriveAudio_(req, u) {
+  const r = driveItem_(u, req.musicId);
+  const fileId = String(req.fileId || '');
+  let t = driveTracks_(r, false).find(x => x.fileId === fileId);
+  if (!t) t = driveTracks_(r, true).find(x => x.fileId === fileId);
+  if (!t) throw err_('この曲はフォルダの中に見つかりません（移動・削除の可能性）。');
+  const size = Number(t.size) || 0;
+  if (size > DRIVE_AUDIO_MAX_MB * 1024 * 1024) throw err_('「' + t.title + '」は大きすぎるため流せません（' + DRIVE_AUDIO_MAX_MB + 'MB まで）。');
+  const offset = Math.max(0, Math.floor(Number(req.offset) || 0));
+  if (size && offset >= size) return { fileId: fileId, offset: offset, size: size, mimeType: t.mimeType, data: '', done: true };
+  const end = size ? Math.min(size, offset + DRIVE_CHUNK) - 1 : offset + DRIVE_CHUNK - 1;
+  let bytes = null;
+  // 1) Drive API の Range 指定で必要な部分だけ読む
+  try {
+    const res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media&supportsAllDrives=true', {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), Range: 'bytes=' + offset + '-' + end },
+      muteHttpExceptions: true,
+    });
+    const code = res.getResponseCode();
+    if (code === 206) bytes = res.getBlob().getBytes();
+    else if (code === 200) bytes = res.getBlob().getBytes().slice(offset, end + 1);
+  } catch (e) { bytes = null; }
+  // 2) だめなら DriveApp で全体を読んで切り出す
+  if (!bytes) {
+    try { bytes = DriveApp.getFileById(fileId).getBlob().getBytes().slice(offset, end + 1); }
+    catch (e) { throw err_('「' + t.title + '」を読み込めませんでした。'); }
+  }
+  const next = offset + bytes.length;
+  return {
+    fileId: fileId, offset: offset, size: size || next, mimeType: t.mimeType,
+    data: Utilities.base64Encode(bytes), done: !bytes.length || (size ? next >= size : bytes.length < DRIVE_CHUNK),
+  };
 }
 
 /* ================================================================

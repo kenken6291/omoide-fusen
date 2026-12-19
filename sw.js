@@ -1,7 +1,7 @@
 /* おもいで付箋ボード — sw.js
  * ホーム画面への追加（インストール）と、Googleマップなどからの「共有」を受け取るためのサービスワーカー。
  * 古い画面が残らないよう、キャッシュは使わず常にネットワークから読み込みます。 */
-const SW_VERSION = '1.12.0';
+const SW_VERSION = '1.13.0';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
